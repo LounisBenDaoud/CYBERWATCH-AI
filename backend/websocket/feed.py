@@ -1,0 +1,209 @@
+from __future__ import annotations
+
+import asyncio
+from contextlib import suppress
+from dataclasses import dataclass, field
+from datetime import datetime
+import time
+from typing import Any
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+
+from backend.config import (
+    INFERENCE_BATCH_INTERVAL_SECONDS,
+    INFERENCE_BATCH_SIZE,
+    WEBSOCKET_CLIENT_THROTTLE_SECONDS,
+)
+from backend.db.crud import PredictionLogWrite
+from backend.utils.model_loader import predict_batch
+
+router = APIRouter()
+
+
+@dataclass(slots=True)
+class ClientConnection:
+    websocket: WebSocket
+    last_sent_at: float = 0.0
+    latest_capture_mode: str = "initializing"
+    pending_events: list[dict[str, object]] = field(default_factory=list)
+    flush_task: asyncio.Task[None] | None = None
+
+
+class ConnectionManager:
+    def __init__(self) -> None:
+        self.active_connections: dict[WebSocket, ClientConnection] = {}
+
+    async def connect(self, websocket: WebSocket) -> None:
+        await websocket.accept()
+        self.active_connections[websocket] = ClientConnection(websocket=websocket)
+
+    def disconnect(self, websocket: WebSocket) -> None:
+        connection = self.active_connections.pop(websocket, None)
+        if connection is None:
+            return
+
+        if connection.flush_task is not None and not connection.flush_task.done():
+            connection.flush_task.cancel()
+
+    def has_connections(self) -> bool:
+        return bool(self.active_connections)
+
+    async def broadcast_events(
+        self,
+        events: list[dict[str, object]],
+        *,
+        capture_mode: str
+    ) -> None:
+        if not events:
+            return
+
+        stale_connections: list[WebSocket] = []
+
+        for connection in list(self.active_connections.values()):
+            try:
+                connection.pending_events.extend(events)
+                connection.latest_capture_mode = capture_mode
+                await self._flush_or_schedule(connection)
+            except Exception:
+                stale_connections.append(connection.websocket)
+
+        for connection in stale_connections:
+            self.disconnect(connection)
+
+    async def _flush_or_schedule(self, connection: ClientConnection) -> None:
+        elapsed = time.monotonic() - connection.last_sent_at
+        if elapsed >= WEBSOCKET_CLIENT_THROTTLE_SECONDS:
+            await self._send_pending(connection)
+            return
+
+        if connection.flush_task is None or connection.flush_task.done():
+            # Delaying the next send keeps each client under one update per second while
+            # still delivering all captured rows once the throttle window expires.
+            connection.flush_task = asyncio.create_task(
+                self._flush_when_ready(connection.websocket)
+            )
+
+    async def _flush_when_ready(self, websocket: WebSocket) -> None:
+        try:
+            connection = self.active_connections.get(websocket)
+            if connection is None:
+                return
+
+            delay = max(
+                WEBSOCKET_CLIENT_THROTTLE_SECONDS
+                - (time.monotonic() - connection.last_sent_at),
+                0.0,
+            )
+            if delay > 0:
+                await asyncio.sleep(delay)
+
+            connection = self.active_connections.get(websocket)
+            if connection is None or not connection.pending_events:
+                return
+
+            await self._send_pending(connection)
+        except Exception:
+            self.disconnect(websocket)
+        finally:
+            connection = self.active_connections.get(websocket)
+            current_task = asyncio.current_task()
+            if connection is not None and connection.flush_task is current_task:
+                connection.flush_task = None
+
+    async def _send_pending(self, connection: ClientConnection) -> None:
+        if not connection.pending_events:
+            return
+
+        payload = {
+            "items": list(connection.pending_events),
+            "capture_mode": connection.latest_capture_mode,
+        }
+        await connection.websocket.send_json(payload)
+        connection.pending_events.clear()
+        connection.last_sent_at = time.monotonic()
+
+
+manager = ConnectionManager()
+
+
+async def run_feed(app: Any) -> None:
+    while True:
+        if not manager.has_connections():
+            await asyncio.sleep(1)
+            continue
+
+        traffic_source = app.state.traffic_source
+        samples = await collect_prediction_batch(traffic_source)
+        if not samples:
+            continue
+
+        # Grouping packets into one prediction call reduces repeated preprocessing and
+        # model invocation overhead compared with scoring every packet individually.
+        predictions = await asyncio.to_thread(
+            predict_batch,
+            app.state.model_artifacts,
+            [sample["features"] for sample in samples],
+        )
+
+        log_entries: list[PredictionLogWrite] = []
+        payload_items: list[dict[str, object]] = []
+
+        for sample, prediction in zip(samples, predictions):
+            timestamp = datetime.utcnow()
+            display = sample["display"]
+            event_id = f"{timestamp.isoformat(timespec='microseconds')}-{len(payload_items)}"
+            log_entries.append(
+                PredictionLogWrite(
+                    timestamp=timestamp,
+                    src_ip=str(display["src_ip"]),
+                    dst_ip=str(display["dst_ip"]),
+                    protocol=str(display["protocol"]),
+                    classification=str(prediction["classification"]),
+                    confidence=float(prediction["confidence"]),
+                )
+            )
+            payload_items.append(
+                {
+                    "event_id": event_id,
+                    "timestamp": timestamp.isoformat(timespec="seconds"),
+                    "src_ip": display["src_ip"],
+                    "dst_ip": display["dst_ip"],
+                    "protocol": display["protocol"],
+                    "classification": prediction["classification"],
+                    "confidence": prediction["confidence"],
+                }
+            )
+
+        await app.state.db.enqueue_prediction_logs(log_entries)
+        await manager.broadcast_events(payload_items, capture_mode=traffic_source.mode)
+
+
+async def collect_prediction_batch(traffic_source: Any) -> list[dict[str, Any]]:
+    deadline = asyncio.get_running_loop().time() + INFERENCE_BATCH_INTERVAL_SECONDS
+    batch: list[dict[str, Any]] = []
+
+    while len(batch) < INFERENCE_BATCH_SIZE:
+        remaining = max(deadline - asyncio.get_running_loop().time(), 0.0)
+        sample = await traffic_source.next_connection(timeout=remaining)
+        if sample is None:
+            if asyncio.get_running_loop().time() >= deadline:
+                break
+            continue
+
+        batch.append(sample)
+        if asyncio.get_running_loop().time() >= deadline:
+            break
+
+    return batch
+
+
+@router.websocket("/ws/feed")
+async def websocket_feed(websocket: WebSocket) -> None:
+    await manager.connect(websocket)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
+    except Exception:
+        manager.disconnect(websocket)

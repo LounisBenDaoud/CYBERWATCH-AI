@@ -1,0 +1,10 @@
+.venv/
+frontend/node_modules/
+frontend/dist/
+frontend/*.log
+logs/
+storage/
+model/*.pkl
+model/*.png
+**/__pycache__/
+**/*.pyc

@@ -1,0 +1,63 @@
+@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@500;700;800&family=Share+Tech+Mono&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scrollbar-gutter: stable;
+    background: #050508;
+  }
+
+  body {
+    min-height: 100vh;
+    background: #050508;
+    color: #f5f7ff;
+    font-family: "JetBrains Mono", monospace;
+  }
+
+  #root {
+    min-height: 100vh;
+  }
+
+  /* Disabling animation when the tab is hidden or performance mode is enabled
+     removes constant paint work while preserving the same visual layout. */
+  :root[data-reduce-motion="true"] *,
+  :root[data-reduce-motion="true"] *::before,
+  :root[data-reduce-motion="true"] *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(0, 180, 255, 0.45) rgba(10, 10, 18, 0.98);
+  }
+
+  *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: rgba(10, 10, 18, 0.98);
+    border-left: 1px solid rgba(255, 255, 255, 0.05);
+    border-top: 1px solid rgba(255, 255, 255, 0.03);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background: rgba(0, 180, 255, 0.28);
+    border: 1px solid rgba(0, 180, 255, 0.36);
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(123, 47, 255, 0.38);
+  }
+
+  *::-webkit-scrollbar-corner {
+    background: rgba(10, 10, 18, 0.98);
+  }
+}
