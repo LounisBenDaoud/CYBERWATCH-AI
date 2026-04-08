@@ -4,43 +4,43 @@ export const THREAT_CATEGORIES = [
   {
     label: BENIGN_LABEL,
     shortLabel: "BEN",
-    hex: "#00d2ff",
+    hex: "#15803d",
     iconKey: "benign"
   },
   {
     label: "DoS/DDoS",
     shortLabel: "DOS",
-    hex: "#ff4d6d",
+    hex: "#dc2626",
     iconKey: "dos"
   },
   {
     label: "PortScan",
     shortLabel: "PSC",
-    hex: "#9b5cff",
+    hex: "#2563eb",
     iconKey: "portscan"
   },
   {
     label: "BruteForce",
     shortLabel: "BRT",
-    hex: "#ffb703",
+    hex: "#d97706",
     iconKey: "bruteforce"
   },
   {
     label: "WebAttack",
     shortLabel: "WEB",
-    hex: "#06d6a0",
+    hex: "#0f766e",
     iconKey: "webattack"
   },
   {
     label: "Botnet",
     shortLabel: "BOT",
-    hex: "#4cc9f0",
+    hex: "#ea580c",
     iconKey: "botnet"
   },
   {
     label: "Exploit",
     shortLabel: "EXP",
-    hex: "#fb5607",
+    hex: "#be123c",
     iconKey: "exploit"
   }
 ];

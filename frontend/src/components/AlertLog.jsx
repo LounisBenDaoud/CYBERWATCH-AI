@@ -1,77 +1,130 @@
-import { memo, useEffect, useRef } from "react";
-import { BENIGN_LABEL } from "../data/mockData";
+import { AlertTriangle, ShieldAlert } from "lucide-react";
+import { memo, useMemo } from "react";
+import { THREAT_CATEGORIES } from "../data/mockData";
 
-const ALERT_TONES = {
-  [BENIGN_LABEL]: "text-cyber-blue",
-  "DoS/DDoS": "text-cyber-pink",
-  PortScan: "text-[#c084fc]",
-  BruteForce: "text-cyber-amber",
-  WebAttack: "text-cyber-green",
-  Botnet: "text-sky-300",
-  Exploit: "text-orange-400"
-};
+const CATEGORY_COLORS = THREAT_CATEGORIES.reduce((map, category) => {
+  map[category.label] = category.hex;
+  return map;
+}, {});
+
+function withAlpha(hex, alpha) {
+  const normalized = hex.replace("#", "");
+  if (normalized.length !== 6) {
+    return hex;
+  }
+
+  const red = Number.parseInt(normalized.slice(0, 2), 16);
+  const green = Number.parseInt(normalized.slice(2, 4), 16);
+  const blue = Number.parseInt(normalized.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
 
 const AlertLog = memo(function AlertLog({ alerts }) {
-  const scrollRef = useRef(null);
-
-  useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [alerts.length]);
+  const displayAlerts = useMemo(() => [...alerts].reverse(), [alerts]);
 
   return (
-    <section className="rounded-2xl border border-blue-500/20 bg-white/5 shadow-xl backdrop-blur-md">
-      <div className="flex flex-col gap-3 border-b border-white/10 px-4 py-4 sm:flex-row sm:items-end sm:justify-between">
+    <section className="dashboard-shell animate-fade-up" style={{ animationDelay: "190ms" }}>
+      <div className="flex flex-col gap-3 border-b border-brand-border/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-3 border-l-2 border-cyber-blue/40 pl-2 font-mono text-xs uppercase tracking-[0.25em] text-white/60">
-            Alert Log
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-brand-muted">
+            Priority alert log
           </p>
-          <h2 className="font-condensed text-2xl uppercase tracking-[0.14em] text-white sm:text-3xl">
-            Alert Log
+          <h2 className="mt-2 text-2xl font-semibold text-brand-text sm:text-3xl">
+            Suspicious detections only
           </h2>
+          <p className="mt-2 max-w-xl text-sm leading-6 text-brand-muted">
+            This panel highlights events that are not classified as normal traffic so analysts can prioritize quickly.
+          </p>
         </div>
-        <p className="font-mono text-xs uppercase tracking-[0.25em] text-cyber-violet/60">
-          Last 10 escalated detections
-        </p>
+        <div className="status-pill border-brand-danger/30 bg-brand-dangersoft text-brand-danger">
+          <ShieldAlert className="h-3.5 w-3.5" strokeWidth={2} />
+          {alerts.length} active alerts
+        </div>
       </div>
 
-      <div
-        ref={scrollRef}
-        className="max-h-[30rem] overflow-auto rounded-2xl border border-white/10 bg-black/60 px-4 py-4 font-mono text-xs"
-      >
-        {alerts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/10 bg-black/20 px-3 py-4 text-[10px] uppercase tracking-[0.22em] text-white/35">
-            [Awaiting elevated detections from the live classifier feed]
+      <div className="pt-4" aria-live="polite">
+        {displayAlerts.length === 0 ? (
+          <div className="surface-panel-soft border-dashed text-center">
+            <p className="text-lg font-semibold text-brand-text">
+              No suspicious detections right now
+            </p>
+            <p className="mt-2 text-sm leading-6 text-brand-muted">
+              New entries appear automatically when the model flags non-normal activity.
+            </p>
           </div>
         ) : (
-          <div className="space-y-1">
-            {alerts.map((alert, index) => (
-              <div
-                key={alert.id}
-                className={`rounded-xl border border-white/5 bg-black/30 px-3 py-2 leading-5 ${ALERT_TONES[alert.classification] ?? ALERT_TONES.Exploit} ${index === alerts.length - 1 ? "animate-fade-in-down" : ""}`}
-              >
-                <span className="text-white/35">
-                  [{alert.classification === BENIGN_LABEL ? "OK" : "THREAT"}]
-                </span>{" "}
-                <span className="text-white/35">{alert.timestamp}</span>{" "}
-                <span className="text-white/20">{"\u203a"}</span>{" "}
-                <span className="font-semibold">{alert.classification.toUpperCase()}</span>{" "}
-                <span className="text-white/20">{"\u203a"}</span>{" "}
-                <span>{alert.sourceIp}</span>{" "}
-                <span className="text-white/20">{"\u2192"}</span>{" "}
-                <span>{alert.destinationIp}</span>{" "}
-                <span className="text-white/20">{"\u203a"}</span>{" "}
-                <span>{alert.protocol}</span>{" "}
-                <span className="text-white/20">{"\u203a"}</span>{" "}
-                <span>{alert.confidence.toFixed(1)}%</span>
-              </div>
-            ))}
+          <div className="space-y-3">
+            {displayAlerts.map((alert, index) => {
+              const accent = CATEGORY_COLORS[alert.classification] ?? "#be123c";
+              return (
+                <article
+                  key={alert.id}
+                  className={`surface-panel-soft transition-all duration-300 hover:-translate-y-0.5 ${index === 0 ? "animate-fade-up" : ""
+                    }`}
+                  style={{
+                    borderColor: withAlpha(accent, 0.34),
+                    backgroundColor: withAlpha(accent, 0.08),
+                    boxShadow:
+                      index === 0 ? `0 14px 28px -24px ${withAlpha(accent, 0.75)}` : undefined
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <div
+                        className="inline-flex items-center gap-2 rounded-full border px-2.5 py-1 font-mono text-[10px] font-semibold"
+                        style={{
+                          color: accent,
+                          borderColor: withAlpha(accent, 0.38),
+                          backgroundColor: withAlpha(accent, 0.12)
+                        }}
+                      >
+                        <span
+                          className="h-2 w-2 rounded-full"
+                          style={{ backgroundColor: accent }}
+                        />
+                        {alert.classification}
+                      </div>
+                      <p className="mt-3 text-sm leading-6 text-brand-muted">
+                        <span className="font-mono text-[11px] text-brand-text">{alert.sourceIp}</span>
+                        <span className="mx-2 font-semibold text-brand-primary">to</span>
+                        <span className="font-mono text-[11px] text-brand-text">{alert.destinationIp}</span>
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-display text-2xl font-semibold text-brand-text">
+                        {alert.confidence.toFixed(1)}%
+                      </p>
+                      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-brand-muted">
+                        confidence
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-3 flex flex-wrap gap-2 font-mono text-[10px] text-brand-muted">
+                    <span className="rounded-full border border-brand-border bg-brand-canvas px-2.5 py-1">
+                      Time: {alert.timestamp}
+                    </span>
+                    <span className="rounded-full border border-brand-border bg-brand-canvas px-2.5 py-1">
+                      Protocol: {alert.protocol}
+                    </span>
+                    <span
+                      className="rounded-full border px-2.5 py-1"
+                      style={{
+                        color: accent,
+                        borderColor: withAlpha(accent, 0.38),
+                        backgroundColor: withAlpha(accent, 0.12)
+                      }}
+                    >
+                      Needs review
+                    </span>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         )}
-        <div className="mt-4 flex items-center gap-2 border-t border-white/10 pt-3 font-mono text-[10px] uppercase tracking-[0.24em] text-cyber-blue/55">
-          <span className="animate-blink-cursor text-cyber-blue">{"\u258c"}</span>
-          Comms channel open
+        <div className="mt-4 flex items-center gap-2 border-t border-brand-border/80 pt-3 font-mono text-[10px] text-brand-muted">
+          <AlertTriangle className="h-3.5 w-3.5 text-brand-danger" strokeWidth={2} />
+          Newest alerts appear first for faster triage.
         </div>
       </div>
     </section>

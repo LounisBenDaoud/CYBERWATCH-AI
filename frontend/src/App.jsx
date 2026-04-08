@@ -24,7 +24,6 @@ const MAX_FEED_ROWS = 200;
 const MAX_ALERT_ROWS = 10;
 const CHART_UPDATE_DELAY_MS = 2000;
 const RECONNECT_DELAY_MS = 3000;
-// Lazy-loading the chart keeps the initial bundle smaller for the rest of the dashboard.
 const ConfidenceChart = lazy(() => import("./components/ConfidenceChart"));
 
 const DEFAULT_CAPTURE_STATUS = {
@@ -140,20 +139,38 @@ function isEnvEnabled(value) {
   return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());
 }
 
+function getSuspiciousCount(stats) {
+  return THREAT_CATEGORIES.filter((category) => category.label !== BENIGN_LABEL).reduce(
+    (total, category) => total + (stats[category.label]?.count ?? 0),
+    0
+  );
+}
+
+function getTopThreatLabel(stats) {
+  const topThreat = THREAT_CATEGORIES.filter((category) => category.label !== BENIGN_LABEL)
+    .map((category) => ({
+      label: category.label,
+      count: stats[category.label]?.count ?? 0
+    }))
+    .sort((left, right) => right.count - left.count)[0];
+
+  return topThreat && topThreat.count > 0 ? topThreat.label : "No suspicious pattern";
+}
+
 function ConfidenceChartFallback() {
   return (
-    <section className="rounded-2xl border border-blue-500/20 bg-white/5 px-4 py-4 shadow-xl backdrop-blur-md">
-      <div className="mb-4 flex flex-col gap-2 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
+    <section className="dashboard-shell">
+      <div className="mb-5 flex flex-col gap-3 border-b border-brand-border/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <p className="mb-3 border-l-2 border-cyber-blue/40 pl-2 font-mono text-xs uppercase tracking-[0.25em] text-white/60">
-            Confidence Matrix
+          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-brand-muted">
+            Confidence analysis
           </p>
-          <h2 className="font-condensed text-2xl uppercase tracking-[0.14em] text-white sm:text-3xl">
-            Model Confidence Overview
+          <h2 className="mt-2 text-2xl font-semibold text-brand-text sm:text-3xl">
+            Model certainty by category
           </h2>
         </div>
       </div>
-      <div className="h-[22rem] rounded-2xl border border-blue-500/20 bg-black/60" />
+      <div className="h-[22rem] rounded-2xl border border-brand-border bg-brand-canvas animate-pulse" />
     </section>
   );
 }
@@ -225,8 +242,6 @@ function App() {
     const newestConnection = connections.at(-1);
 
     startTransition(() => {
-      // Keeping the feed capped prevents React state from growing without bound
-      // during long-running monitoring sessions.
       setTrafficFeed((currentRows) =>
         connections.reduce(
           (nextRows, connection) => [connection, ...nextRows].slice(0, MAX_FEED_ROWS),
@@ -262,8 +277,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    // Pausing decorative motion when hidden or in performance mode removes paint
-    // and animation work without changing the rendered UI state.
     document.documentElement.dataset.reduceMotion =
       performanceMode || !isPageVisible ? "true" : "false";
 
@@ -292,8 +305,6 @@ function App() {
       return;
     }
 
-    // Debouncing chart updates batches rapid packet bursts into one render every
-    // two seconds instead of repainting the chart on each message.
     chartTimerRef.current = window.setTimeout(() => {
       chartTimerRef.current = null;
       setChartData(latestChartDataRef.current);
@@ -391,8 +402,6 @@ function App() {
     if (isPageVisible) {
       bootstrap();
     } else {
-      // Closing the socket while hidden removes idle network traffic and stops
-      // hidden-tab message processing until the dashboard is visible again.
       closeSocket();
     }
 
@@ -402,44 +411,81 @@ function App() {
     };
   }, [handleSocketPayload, hydrateDashboard, isPageVisible]);
 
-  const summaryCards = useMemo(
-    () =>
-      THREAT_CATEGORIES.map((category) => ({
+  const summaryCards = useMemo(() => {
+    const totalConnections = THREAT_CATEGORIES.reduce(
+      (total, category) => total + (summaryStats[category.label]?.count ?? 0),
+      0
+    );
+
+    return THREAT_CATEGORIES.map((category) => {
+      const count = summaryStats[category.label]?.count ?? 0;
+      return {
         ...category,
-        count: summaryStats[category.label]?.count ?? 0
-      })),
+        count,
+        avgConfidence: Number(summaryStats[category.label]?.avg_confidence ?? 0),
+        share: totalConnections === 0 ? 0 : Math.round((count / totalConnections) * 100)
+      };
+    });
+  }, [summaryStats]);
+
+  const displayRows = useMemo(() => [...trafficFeed].reverse(), [trafficFeed]);
+  const totalConnections = useMemo(
+    () => summaryCards.reduce((total, card) => total + card.count, 0),
+    [summaryCards]
+  );
+  const suspiciousConnections = useMemo(
+    () => getSuspiciousCount(summaryStats),
+    [summaryStats]
+  );
+  const topThreatLabel = useMemo(
+    () => getTopThreatLabel(summaryStats),
     [summaryStats]
   );
 
-  const displayRows = useMemo(() => [...trafficFeed].reverse(), [trafficFeed]);
-
   return (
-    <div className="relative min-h-screen overflow-hidden bg-cyber-black font-mono text-white">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_18%_30%,rgba(0,180,255,0.18)_0%,transparent_34%),radial-gradient(circle_at_82%_28%,rgba(123,47,255,0.18)_0%,transparent_34%),linear-gradient(180deg,#050508_0%,#0a0a12_100%)]" />
-      <div className="relative z-10 mx-auto min-h-screen w-full max-w-[1760px] px-3 py-3 sm:px-4">
-        <div className="grid grid-cols-12 gap-3">
-          <div className="col-span-12">
-            <Header
-              feedStatus={feedStatus}
-              captureStatus={captureStatus}
-              isPageVisible={isPageVisible}
-            />
-          </div>
-          <div className="col-span-12">
-            <ThreatSummaryCards cards={summaryCards} />
-          </div>
-          <div className="col-span-12 xl:col-span-8">
+    <div className="relative min-h-screen overflow-hidden bg-brand-mist text-brand-text">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          backgroundImage:
+            "radial-gradient(circle at 12% 8%, rgba(15, 118, 110, 0.12), transparent 32%), radial-gradient(circle at 88% 92%, rgba(234, 88, 12, 0.1), transparent 36%)"
+        }}
+      />
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 opacity-60"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(16, 42, 67, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(16, 42, 67, 0.03) 1px, transparent 1px)",
+          backgroundSize: "54px 54px"
+        }}
+      />
+
+      <div className="relative z-10 mx-auto w-full max-w-[1500px] px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
+        <Header
+          feedStatus={feedStatus}
+          captureStatus={captureStatus}
+          isPageVisible={isPageVisible}
+          totalEvents={totalConnections}
+          suspiciousEvents={suspiciousConnections}
+          topThreat={topThreatLabel}
+        />
+
+        <main className="mt-5 space-y-5">
+          <ThreatSummaryCards cards={summaryCards} totalConnections={totalConnections} />
+          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.85fr)]">
             <LiveTrafficFeed rows={displayRows} newestRowId={newestRowId} />
-          </div>
-          <div className="col-span-12 xl:col-span-4">
             <AlertLog alerts={alertLog} />
           </div>
-          <div className="col-span-12">
-            <Suspense fallback={<ConfidenceChartFallback />}>
-              <ConfidenceChart data={chartData} />
-            </Suspense>
-          </div>
-        </div>
+          <Suspense fallback={<ConfidenceChartFallback />}>
+            <ConfidenceChart data={chartData} />
+          </Suspense>
+        </main>
+
+        <p className="mt-5 pb-3 text-center font-mono text-[10px] text-brand-muted">
+          Live updates pause while this tab is hidden and resume automatically when visible.
+        </p>
       </div>
     </div>
   );

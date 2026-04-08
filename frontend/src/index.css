@@ -1,63 +1,101 @@
-@import url("https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@500;700;800&family=Share+Tech+Mono&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Sora:wght@500;600;700;800&display=swap");
 
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
-  html {
-    scrollbar-gutter: stable;
-    background: #050508;
-  }
-
-  body {
-    min-height: 100vh;
-    background: #050508;
-    color: #f5f7ff;
-    font-family: "JetBrains Mono", monospace;
-  }
-
-  #root {
-    min-height: 100vh;
-  }
-
-  /* Disabling animation when the tab is hidden or performance mode is enabled
-     removes constant paint work while preserving the same visual layout. */
-  :root[data-reduce-motion="true"] *,
-  :root[data-reduce-motion="true"] *::before,
-  :root[data-reduce-motion="true"] *::after {
-    animation: none !important;
-    transition-duration: 0ms !important;
-    scroll-behavior: auto !important;
+  :root {
+    color-scheme: light;
+    --app-glow-top: rgba(15, 118, 110, 0.18);
+    --app-glow-bottom: rgba(234, 88, 12, 0.11);
   }
 
   * {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(0, 180, 255, 0.45) rgba(10, 10, 18, 0.98);
+    text-rendering: optimizeLegibility;
   }
 
-  *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #f2f7f7;
+    color: #102a43;
+    font-family: "IBM Plex Sans", sans-serif;
   }
 
-  *::-webkit-scrollbar-track {
-    background: rgba(10, 10, 18, 0.98);
-    border-left: 1px solid rgba(255, 255, 255, 0.05);
-    border-top: 1px solid rgba(255, 255, 255, 0.03);
+  h1,
+  h2,
+  h3 {
+    font-family: "Sora", sans-serif;
+    letter-spacing: -0.01em;
   }
 
-  *::-webkit-scrollbar-thumb {
-    background: rgba(0, 180, 255, 0.28);
-    border: 1px solid rgba(0, 180, 255, 0.36);
-    border-radius: 999px;
+  ::selection {
+    background-color: rgba(15, 118, 110, 0.22);
+    color: #083344;
   }
 
-  *::-webkit-scrollbar-thumb:hover {
-    background: rgba(123, 47, 255, 0.38);
+  :focus-visible {
+    outline: 3px solid rgba(15, 118, 110, 0.35);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .dashboard-shell {
+    @apply relative overflow-hidden rounded-3xl border border-brand-border bg-brand-canvas p-5 shadow-panel backdrop-blur-sm md:p-6;
   }
 
-  *::-webkit-scrollbar-corner {
-    background: rgba(10, 10, 18, 0.98);
+  .dashboard-shell::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      radial-gradient(circle at 8% 10%, var(--app-glow-top) 0, transparent 36%),
+      radial-gradient(circle at 95% 92%, var(--app-glow-bottom) 0, transparent 38%);
+    pointer-events: none;
+    z-index: 0;
   }
+
+  .dashboard-shell>* {
+    position: relative;
+    z-index: 1;
+  }
+
+  .surface-panel {
+    @apply rounded-2xl border border-brand-border bg-brand-canvas p-4 shadow-card md:p-5;
+  }
+
+  .surface-panel-soft {
+    @apply rounded-2xl border border-brand-border bg-brand-panel p-4 shadow-card md:p-5;
+  }
+
+  .status-pill {
+    @apply inline-flex items-center gap-2 rounded-full border px-3 py-1.5 font-mono text-[11px] font-semibold;
+  }
+
+  .kpi-value {
+    @apply font-display text-3xl font-semibold leading-none text-brand-text md:text-4xl;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
