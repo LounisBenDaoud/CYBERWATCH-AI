@@ -7,6 +7,7 @@ import socket
 import struct
 import threading
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,7 @@ from backend.config import (
     PERFORMANCE_MODE,
     SIMULATED_CAPTURE_INTERVAL_SECONDS,
 )
+from backend.utils.behavior_detector import LiveBehaviorDetector
 from backend.utils.simulator import generate_simulated_connection
 from model.preprocess import ACTIVE_IDLE_GAP_SECONDS, protocol_name_to_number
 
@@ -41,6 +43,9 @@ SERVICE_PORT_MAP = {
 }
 FLOW_IDLE_TIMEOUT_SECONDS = 60.0
 EMIT_INTERVAL_SECONDS = 2.0
+DHCP_PORTS = {67, 68}
+UNSPECIFIED_IPV4 = "0.0.0.0"
+LIMITED_BROADCAST_IPV4 = "255.255.255.255"
 
 
 @dataclass(slots=True)
@@ -57,6 +62,7 @@ class ParsedPacket:
     transport_header_length: int
     tcp_flags: str = ""
     tcp_window_size: int = 0
+    application_payload: bytes = b""
 
 
 @dataclass(slots=True)
@@ -98,7 +104,7 @@ class FlowState:
     terminated: bool = False
 
 
-def _sequence_stats(values: list[float | int]) -> tuple[float, float, float, float]:
+def _sequence_stats(values: Sequence[float | int]) -> tuple[float, float, float, float]:
     if not values:
         return 0.0, 0.0, 0.0, 0.0
 
@@ -117,7 +123,7 @@ def _sequence_stats(values: list[float | int]) -> tuple[float, float, float, flo
     )
 
 
-def _variance(values: list[float | int]) -> float:
+def _variance(values: Sequence[float | int]) -> float:
     if len(values) <= 1:
         return 0.0
     mean_value = sum(float(value) for value in values) / len(values)
@@ -151,22 +157,29 @@ def _iat_metrics(timestamps: list[float]) -> dict[str, float]:
 class LiveTrafficFeatureExtractor:
     def __init__(self) -> None:
         self.flows: dict[tuple[str, str, int, int, int], FlowState] = {}
+        self._behavior_detector: LiveBehaviorDetector = LiveBehaviorDetector()
 
     def observe_packet(self, packet: ParsedPacket) -> dict[str, Any] | None:
+        if _is_dhcp_bootstrap_broadcast(packet):
+            return None
+
         self._prune_flows(packet.timestamp)
+        detection = self._behavior_detector.observe_packet(packet)
         flow, direction = self._get_or_create_flow(packet)
         self._update_flow(flow, packet, direction)
 
+        last_snapshot_ts = flow.last_emit_ts or flow.start_ts
         should_emit = (
-            flow.last_emit_ts == 0.0
+            detection is not None
             or flow.terminated
-            or packet.timestamp - flow.last_emit_ts >= EMIT_INTERVAL_SECONDS
+            or (packet.protocol_name != "tcp" and flow.last_emit_ts == 0.0)
+            or packet.timestamp - last_snapshot_ts >= EMIT_INTERVAL_SECONDS
         )
         if not should_emit:
             return None
 
         flow.last_emit_ts = packet.timestamp
-        return {
+        extracted: dict[str, Any] = {
             "features": self._build_feature_payload(flow),
             "display": {
                 "src_ip": flow.src_ip,
@@ -175,6 +188,9 @@ class LiveTrafficFeatureExtractor:
                 "service": flow.service,
             },
         }
+        if detection is not None:
+            extracted["detection"] = detection.to_dict()
+        return extracted
 
     def _get_or_create_flow(self, packet: ParsedPacket) -> tuple[FlowState, str]:
         current_key = (
@@ -385,6 +401,24 @@ class LiveTrafficFeatureExtractor:
         ]
         for key in stale_keys:
             self.flows.pop(key, None)
+
+
+def _is_dhcp_bootstrap_broadcast(packet: ParsedPacket) -> bool:
+    """Exclude address-assignment broadcasts from threat inference.
+
+    A DHCP client without an address uses 0.0.0.0 -> 255.255.255.255, and a
+    server may answer on the same limited broadcast address. These packets are
+    normal infrastructure traffic and their tiny UDP flows do not resemble the
+    completed CICIDS2017 flows used to train the model.
+    """
+    if packet.protocol_name.lower() != "udp":
+        return False
+    if {int(packet.src_port), int(packet.dst_port)} != DHCP_PORTS:
+        return False
+    return (
+        packet.src_ip == UNSPECIFIED_IPV4
+        or packet.dst_ip == LIMITED_BROADCAST_IPV4
+    )
 
 
 class TrafficSourceManager:
@@ -607,10 +641,18 @@ def parse_raw_packet(packet_data: bytes, *, timestamp: float) -> ParsedPacket | 
             "tcp_window_size": 0,
             "transport_header_length": 8,
             "payload_length": max(len(payload) - 8, 0),
+            "application_payload": payload[8:],
         }
         protocol_name = "icmp"
     else:
         return None
+
+    raw_application_payload = transport.get("application_payload", b"")
+    application_payload = (
+        bytes(raw_application_payload)
+        if isinstance(raw_application_payload, (bytes, bytearray))
+        else b""
+    )
 
     return ParsedPacket(
         timestamp=timestamp,
@@ -625,6 +667,7 @@ def parse_raw_packet(packet_data: bytes, *, timestamp: float) -> ParsedPacket | 
         transport_header_length=max(int(transport["transport_header_length"]), 0),
         tcp_flags=str(transport.get("tcp_flags", "")),
         tcp_window_size=max(int(transport.get("tcp_window_size", 0)), 0),
+        application_payload=application_payload,
     )
 
 
@@ -665,10 +708,11 @@ def _parse_tcp_segment(payload: bytes) -> dict[str, Any] | None:
         "tcp_window_size": window_size,
         "transport_header_length": header_length,
         "payload_length": max(len(payload) - header_length, 0),
+        "application_payload": payload[header_length:],
     }
 
 
-def _parse_udp_datagram(payload: bytes) -> dict[str, int] | None:
+def _parse_udp_datagram(payload: bytes) -> dict[str, Any] | None:
     if len(payload) < 8:
         return None
 
@@ -679,6 +723,7 @@ def _parse_udp_datagram(payload: bytes) -> dict[str, int] | None:
         "tcp_window_size": 0,
         "transport_header_length": 8,
         "payload_length": max(len(payload) - 8, 0),
+        "application_payload": payload[8:],
     }
 
 

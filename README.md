@@ -1,14 +1,25 @@
 # CyberWatch AI
 
-CyberWatch AI is a network intrusion monitoring dashboard built with:
+CyberWatch AI is a lab-oriented network intrusion monitoring dashboard. It combines
+live packet capture, CICIDS2017-style flow features, a Random Forest classifier,
+behavioral detection rules, SQLite event history, and a React dashboard.
 
-- A React + Tailwind frontend for live monitoring
-- A FastAPI backend with REST endpoints, WebSocket streaming, and SQLite logging
-- A CICIDS2017-aligned machine learning pipeline for flow-based intrusion detection
+> This project is intended for defensive testing on systems and networks you own or
+> are authorized to monitor. It is not a replacement for a production IDS.
 
-The system groups CICIDS2017 labels into these runtime categories:
+## Features
 
-- `Benign`
+- Live IPv4 packet capture with automatic simulated-traffic fallback
+- CICIDS2017-aligned machine-learning pipeline
+- Behavioral detection for port scans, authentication attacks, web attacks, exploit
+  probes, botnet-style beaconing, and denial-of-service patterns
+- FastAPI REST API and WebSocket event stream
+- SQLite prediction history and summary statistics
+- React, Vite, and Tailwind dashboard
+
+Runtime events use these categories:
+
+- `Normal`
 - `DoS/DDoS`
 - `PortScan`
 - `BruteForce`
@@ -16,221 +27,175 @@ The system groups CICIDS2017 labels into these runtime categories:
 - `Botnet`
 - `Exploit`
 
-## Features
-
-- Live dashboard with threat summary cards, traffic feed, alert log, and confidence chart
-- FastAPI backend with `POST /predict`, `GET /logs`, `GET /stats`, and `GET /capture/status`
-- WebSocket stream at `GET /ws/feed`
-- SQLite persistence for prediction history
-- CICIDS2017 training and evaluation pipeline
-- Live packet capture that emits CICIDS2017-style flow features
-- Automatic fallback to a CICIDS2017-style simulator when live capture is unavailable
-
-## Project Structure
+## Project Layout
 
 ```text
-CyberWatch AI/
-|-- backend/          FastAPI app, database layer, WebSocket feed, live capture
-|-- data/             CICIDS2017 CSVs and legacy data files
-|-- docs/             Project notes and supporting documentation
-|-- frontend/         React + Vite + Tailwind dashboard
-|-- logs/             Runtime log files
-|-- model/            Training, preprocessing, evaluation, saved model artifacts
-|-- storage/          SQLite database and generated runtime storage
-|-- README.md
+backend/                 FastAPI app, live capture, rules, API, and persistence
+data/CICIDS2017/         Local training data (not committed)
+frontend/                React dashboard
+model/                   Training, evaluation, and preprocessing code
+logs/                    Local runtime logs (not committed)
+storage/                 Local SQLite state (not committed)
 ```
 
 ## Requirements
 
-- Python 3.11+ recommended
-- Node.js 18+ recommended
+- Python 3.11 or newer
+- Node.js 18 or newer
 - npm
-- On Windows, Administrator privileges are recommended for raw-socket live capture
+- Administrator/root privileges for live packet capture
 
-## Dataset Setup
+## Setup
 
-This repo now expects CICIDS2017 training data under:
+Run the following commands from the repository root.
 
-```text
-data/CICIDS2017/
-```
-
-You have two supported ways to populate that folder:
-
-- Put the official CICIDS2017 CSV or parquet exports there directly.
-- Run `python model\download_cicids2017_sample.py` to build a clean local CSV subset from the
-  Hugging Face dataset viewer API.
-
-Important notes:
-
-- The old `NSL-KDD` files are no longer part of the active project dataset path.
-- The old saved model artifacts in `model/` are considered stale after this migration.
-- The backend will reject stale NSL-KDD-trained artifacts until you retrain on CICIDS2017.
-
-## Quick Start
-
-Open two terminals from the project root.
-
-### 1. Train the CICIDS2017 Model
+### 1. Install the backend
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r backend\requirements.txt
+& ".\.venv\Scripts\Activate.ps1"
+python -m pip install -r backend\requirements.txt
+```
+
+### 2. Prepare the dataset and model
+
+Place CICIDS2017 CSV or Parquet exports under `data/CICIDS2017/`, or create a local
+sample with the included downloader:
+
+```powershell
 python model\download_cicids2017_sample.py
 python model\train.py
 ```
 
-This will:
+Training creates the following local artifacts, which are intentionally excluded from
+Git:
 
-- Download a clean CICIDS2017 subset if you use the helper script above
-- Load all CICIDS2017 CSV or parquet files under `data/CICIDS2017/`
-- Normalize the official labels into the app's grouped threat categories
-- Build a deterministic stratified train/test split
-- Scale the numeric flow features
-- Train a class-balanced `RandomForestClassifier`
-- Save `model/threat_model.pkl`, `model/scaler.pkl`, and `model/label_encoder.pkl`
+```text
+model/threat_model.pkl
+model/scaler.pkl
+model/label_encoder.pkl
+```
 
-### 2. Evaluate the Model
+Optional evaluation:
 
 ```powershell
 python model\evaluate.py
 ```
 
-This prints the holdout accuracy and classification report, then saves:
+### 3. Start the backend
 
-- `model/confusion_matrix.png`
-
-### 3. Start the Backend
-
-Choose one traffic source before starting the backend.
-
-#### Option A: Real live traffic
-
-Use this when you want the dashboard to classify packets captured from your machine's
-active network interface.
-
-On Windows, open PowerShell as Administrator first.
+For real traffic, open PowerShell as Administrator:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 $env:CYBERWATCH_CAPTURE_MODE="auto"
-uvicorn backend.main:app --reload
+python -m uvicorn backend.main:app --reload
 ```
 
-Optional: bind live capture to a specific local IPv4 address.
+To bind capture to a particular local IPv4 interface:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 $env:CYBERWATCH_CAPTURE_MODE="auto"
-$env:CYBERWATCH_CAPTURE_INTERFACE="192.168.1.87"
-uvicorn backend.main:app --reload
+$env:CYBERWATCH_CAPTURE_INTERFACE="192.168.1.10"
+python -m uvicorn backend.main:app --reload
 ```
 
-#### Option B: Simulated CICIDS2017-style traffic
-
-Use this when you want guaranteed demo traffic without requiring packet-capture
-permissions.
+For guaranteed demonstration traffic without capture privileges:
 
 ```powershell
-.\.venv\Scripts\Activate.ps1
 $env:CYBERWATCH_CAPTURE_MODE="simulate"
-uvicorn backend.main:app --reload
+python -m uvicorn backend.main:app --reload
 ```
 
-Backend URLs:
+The backend must be started from the repository root so imports such as
+`backend.main` resolve correctly.
 
-- API root: `http://127.0.0.1:8000/`
-- Swagger UI: `http://127.0.0.1:8000/docs`
-- ReDoc: `http://127.0.0.1:8000/redoc`
+### 4. Start the frontend
 
-### 4. Start the Frontend
+In a second terminal:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Frontend URL:
+Open:
 
-- Dashboard: `http://127.0.0.1:5173/`
+- Dashboard: <http://127.0.0.1:5173/>
+- API: <http://127.0.0.1:8000/>
+- Swagger UI: <http://127.0.0.1:8000/docs>
+- Capture status: <http://127.0.0.1:8000/capture/status>
 
-On this Windows setup, if Vite cannot start because `esbuild` service mode fails
-with `spawn EPERM`, `npm run dev` now falls back to serving the current
-`frontend/dist/` build at the same URL so the dashboard can still open.
+The dashboard display interval defaults to 2.5 seconds. To change it before starting
+the frontend:
 
-## Live Capture Notes
+```powershell
+$env:VITE_EVENT_DISPLAY_INTERVAL_MS="1500"
+npm run dev
+```
 
-The backend supports both real live traffic and synthetic flow simulation:
+Values are clamped between 250 and 10,000 milliseconds.
 
-- `CYBERWATCH_CAPTURE_MODE=auto`
-  Tries live packet capture first. If capture fails, the backend falls back to the simulator.
-- `CYBERWATCH_CAPTURE_MODE=simulate`
-  Forces simulated traffic only.
+## Capture Configuration
 
-Useful environment variables:
+| Variable | Purpose |
+|---|---|
+| `CYBERWATCH_CAPTURE_MODE=auto` | Attempt live capture and fall back to simulation if unavailable |
+| `CYBERWATCH_CAPTURE_MODE=simulate` | Always use generated CICIDS2017-style traffic |
+| `CYBERWATCH_CAPTURE_INTERFACE=<IPv4>` | Bind live capture to a specific local IPv4 address |
+| `PERFORMANCE_MODE=true` | Reduce capture and processing frequency on constrained systems |
 
-- `CYBERWATCH_CAPTURE_MODE=auto`
-- `CYBERWATCH_CAPTURE_MODE=simulate`
-- `CYBERWATCH_CAPTURE_INTERFACE=<local IPv4 address>`
+Verify the active mode with:
 
-Check the active capture mode at:
+```powershell
+Invoke-RestMethod http://127.0.0.1:8000/capture/status
+```
 
-- `http://127.0.0.1:8000/capture/status`
+The response should report `"mode": "live"` when raw capture is active.
 
-You should see:
+## Detection Sources
 
-- `"mode": "live"` if real traffic capture is working
-- `"mode": "simulated"` if the backend is using generated flow traffic
+CyberWatch combines two detection sources:
 
-## Machine Learning Workflow
+- `MODEL`: Random Forest classification of CICIDS2017-style flow features
+- `RULE`: deterministic correlation of high-signal live behaviors
 
-The active model pipeline is now based on CICIDS2017-style flow features.
+Behavioral rules take priority for the event that triggered them. The original model
+classification and confidence remain attached to the WebSocket event for comparison.
 
-The training code lives in:
+| Category | Live behavior |
+|---|---|
+| `PortScan` | 12 initial TCP SYNs to 12 distinct ports within 10 seconds |
+| `BruteForce` | 8 initial connections to ports 21, 22, 23, or 3389 within 30 seconds |
+| `WebAttack` | Nikto user agent, suspicious HTTP paths, or a rapid HTTP path sweep |
+| `Exploit` | Shellshock or Log4Shell delivery markers in plaintext TCP payloads |
+| `Botnet` | Repeated connections to lab C2 ports 4444, 6667, or 6697 |
+| `DoS/DDoS` | SYN-rate or packet-rate spikes within a three-second window |
 
-- `model/preprocess.py`
-- `model/train.py`
-- `model/evaluate.py`
+Rules use cooldowns to avoid flooding the dashboard. Payload inspection is limited to
+the first 16 KiB of each plaintext packet, and raw payloads are not persisted. HTTPS
+paths cannot be inspected without TLS termination.
 
-Included artifacts:
+DHCP bootstrap broadcasts on UDP ports 67/68 involving `0.0.0.0` or
+`255.255.255.255` are excluded before inference because they are normal infrastructure
+traffic and can otherwise produce low-confidence model false positives.
 
-- `model/threat_model.pkl`
-- `model/scaler.pkl`
-- `model/label_encoder.pkl`
-- `model/confusion_matrix.png`
+## API
 
-### Feature Contract
+| Endpoint | Description |
+|---|---|
+| `POST /predict` | Classify one CICIDS2017-style feature payload |
+| `GET /logs` | Return paginated prediction history |
+| `GET /stats` | Return counts and average confidence by category |
+| `GET /capture/status` | Report the active traffic source and capture interface |
+| `WS /ws/feed` | Stream classified live events |
 
-The app uses a runtime subset of CICIDS2017-compatible numeric flow features, including:
-
-- destination port and protocol
-- flow duration
-- forward/backward packet and byte totals
-- packet length statistics
-- flow and direction-specific IAT statistics
-- TCP flag counters
-- header-length counters
-- initial TCP window sizes
-- active and idle timing summaries
-
-Live packet capture computes an approximate version of that feature set from raw packets.
-It is much closer to CICIDS2017 than the old NSL-KDD approximation, but it is still an
-online approximation rather than the exact original CICFlowMeter export.
-
-## API Overview
-
-### `POST /predict`
-
-Runs a prediction on one CICIDS2017-style feature payload and saves the result to SQLite.
-
-Request shape:
+Example prediction request:
 
 ```json
 {
   "src_ip": "10.0.0.5",
-  "dst_ip": "104.18.32.47",
+  "dst_ip": "10.0.0.10",
   "protocol": "TCP",
   "features": {
     "Destination Port": 443,
@@ -243,65 +208,26 @@ Request shape:
 }
 ```
 
-Response shape:
+## Git and Data Hygiene
 
-```json
-{
-  "classification": "WebAttack",
-  "confidence": 94.7,
-  "timestamp": "2026-03-17T12:42:11"
-}
-```
+The repository intentionally excludes:
 
-### `GET /logs`
+- Python virtual environments and caches
+- Node dependencies and frontend builds
+- CICIDS2017 CSV/Parquet files
+- Trained model and preprocessing artifacts
+- SQLite databases, WAL files, and runtime logs
+- Packet captures, local environment files, and private keys
+- Local process notes and assistant prompt metadata
 
-Returns paginated prediction history.
+These files are local or generated and should not be committed. A fresh clone must
+download or supply the dataset and train the model before starting the backend.
 
-Query params:
+## Limitations
 
-- `limit`
-- `offset`
-
-### `GET /stats`
-
-Returns count and average confidence for each threat category.
-
-### `GET /capture/status`
-
-Returns the current traffic source mode and interface details.
-
-### `WS /ws/feed`
-
-Streams classified flow events in real time for the frontend dashboard.
-
-## Storage
-
-- SQLite database: `storage/cyberwatch_ai.db`
-- Frontend production build output: `frontend/dist/`
-- Runtime logs: `logs/`
-- Project notes: `docs/the process.txt`
-
-## Frontend Stack
-
-- React
-- Vite
-- Tailwind CSS
-- Recharts
-- Lucide React
-
-## Backend Stack
-
-- FastAPI
-- SQLAlchemy
-- SQLite
-- scikit-learn
-- pandas
-- numpy
-- joblib
-- raw sockets
-
-## Migration Notes
-
-- If you previously ran the NSL-KDD version of this project, retrain before starting the backend.
-- If you want a clean post-migration dashboard history, remove `storage/cyberwatch_ai.db` manually.
-- The frontend labels, simulator, live capture, and backend API are all aligned to the new CICIDS2017 taxonomy.
+- Live features approximate CICFlowMeter output and do not exactly reproduce offline
+  CICIDS2017 feature extraction.
+- Model confidence is not a substitute for rule evidence or analyst review.
+- Encrypted application payloads are not inspected.
+- Behavioral thresholds are designed for a controlled lab and require tuning before
+  use on larger networks.

@@ -1,6 +1,4 @@
 import {
-  Suspense,
-  lazy,
   startTransition,
   useCallback,
   useEffect,
@@ -8,10 +6,11 @@ import {
   useRef,
   useState
 } from "react";
-import AlertLog from "./components/AlertLog";
-import Header from "./components/Header";
-import LiveTrafficFeed from "./components/LiveTrafficFeed";
-import ThreatSummaryCards from "./components/ThreatSummaryCards";
+import TopStrip from "./components/TopStrip";
+import LeftStrip from "./components/LeftStrip";
+import RadarPanel from "./components/RadarPanel";
+import RightStrip from "./components/RightStrip";
+import BottomStrip from "./components/BottomStrip";
 import { BENIGN_LABEL, THREAT_CATEGORIES } from "./data/mockData";
 
 const browserHost = window.location.hostname || "127.0.0.1";
@@ -21,10 +20,13 @@ const API_BASE_URL =
 const WS_FEED_URL =
   import.meta.env.VITE_WS_FEED_URL ?? `${wsProtocol}://${browserHost}:8000/ws/feed`;
 const MAX_FEED_ROWS = 200;
-const MAX_ALERT_ROWS = 10;
-const CHART_UPDATE_DELAY_MS = 2000;
+const MAX_ALERT_ROWS = 30;
+const MAX_PENDING_THREAT_EVENTS = 100;
 const RECONNECT_DELAY_MS = 3000;
-const ConfidenceChart = lazy(() => import("./components/ConfidenceChart"));
+const configuredDisplayInterval = Number(import.meta.env.VITE_EVENT_DISPLAY_INTERVAL_MS);
+const EVENT_DISPLAY_INTERVAL_MS = Number.isFinite(configuredDisplayInterval)
+  ? Math.min(Math.max(configuredDisplayInterval, 250), 10000)
+  : 2500;
 
 const DEFAULT_CAPTURE_STATUS = {
   mode: "initializing",
@@ -35,28 +37,18 @@ const DEFAULT_CAPTURE_STATUS = {
 
 function createEmptyStats() {
   return THREAT_CATEGORIES.reduce((stats, category) => {
-    stats[category.label] = {
-      count: 0,
-      avg_confidence: 0
-    };
+    stats[category.label] = { count: 0, avg_confidence: 0 };
     return stats;
   }, {});
 }
 
 function formatEventTime(timestamp) {
-  if (!timestamp) {
-    return "--:--:--";
-  }
-
+  if (!timestamp) return "--:--:--";
   if (typeof timestamp === "string" && timestamp.includes("T")) {
     return timestamp.slice(11, 19);
   }
-
   const date = new Date(timestamp);
-  if (Number.isNaN(date.getTime())) {
-    return String(timestamp);
-  }
-
+  if (Number.isNaN(date.getTime())) return String(timestamp);
   return date.toLocaleTimeString("en-GB", { hour12: false });
 }
 
@@ -80,22 +72,16 @@ function normalizeConnection(entry) {
     destinationIp,
     protocol,
     classification,
-    confidence
+    confidence,
+    detectionSource: entry.detection_source ?? entry.detectionSource ?? "model",
+    ruleId: entry.rule_id ?? entry.ruleId ?? null,
+    evidence: entry.evidence ?? null,
+    modelClassification: entry.model_classification ?? null,
+    modelConfidence: Number(entry.model_confidence ?? 0)
   };
 }
 
-function normalizeStats(statsPayload) {
-  return THREAT_CATEGORIES.reduce((stats, category) => {
-    const categoryStats =
-      statsPayload?.[category.label] ??
-      (category.label === BENIGN_LABEL ? statsPayload?.Benign : undefined);
-    stats[category.label] = {
-      count: Number(categoryStats?.count ?? 0),
-      avg_confidence: Number(categoryStats?.avg_confidence ?? 0)
-    };
-    return stats;
-  }, {});
-}
+
 
 function toAlertEntry(connection) {
   return {
@@ -105,16 +91,11 @@ function toAlertEntry(connection) {
     sourceIp: connection.sourceIp,
     destinationIp: connection.destinationIp,
     confidence: connection.confidence,
-    protocol: connection.protocol
+    protocol: connection.protocol,
+    detectionSource: connection.detectionSource,
+    ruleId: connection.ruleId,
+    evidence: connection.evidence
   };
-}
-
-function createConfidenceData(stats) {
-  return THREAT_CATEGORIES.map((category) => ({
-    name: category.label,
-    confidence: Number(stats[category.label]?.avg_confidence ?? 0),
-    color: category.hex
-  }));
 }
 
 function updateStatsWithConnection(currentStats, connection) {
@@ -140,352 +121,278 @@ function isEnvEnabled(value) {
 }
 
 function getSuspiciousCount(stats) {
-  return THREAT_CATEGORIES.filter((category) => category.label !== BENIGN_LABEL).reduce(
-    (total, category) => total + (stats[category.label]?.count ?? 0),
-    0
+  return THREAT_CATEGORIES.filter(c => c.label !== BENIGN_LABEL).reduce(
+    (total, c) => total + (stats[c.label]?.count ?? 0), 0
   );
 }
 
 function getTopThreatLabel(stats) {
-  const topThreat = THREAT_CATEGORIES.filter((category) => category.label !== BENIGN_LABEL)
-    .map((category) => ({
-      label: category.label,
-      count: stats[category.label]?.count ?? 0
-    }))
-    .sort((left, right) => right.count - left.count)[0];
-
-  return topThreat && topThreat.count > 0 ? topThreat.label : "No suspicious pattern";
+  const top = THREAT_CATEGORIES.filter(c => c.label !== BENIGN_LABEL)
+    .map(c => ({ label: c.label, count: stats[c.label]?.count ?? 0 }))
+    .sort((a, b) => b.count - a.count)[0];
+  return top && top.count > 0 ? top.label : "No suspicious pattern";
 }
 
-function ConfidenceChartFallback() {
-  return (
-    <section className="dashboard-shell">
-      <div className="mb-5 flex flex-col gap-3 border-b border-brand-border/80 pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-brand-muted">
-            Confidence analysis
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold text-brand-text sm:text-3xl">
-            Model certainty by category
-          </h2>
-        </div>
-      </div>
-      <div className="h-[22rem] rounded-2xl border border-brand-border bg-brand-canvas animate-pulse" />
-    </section>
-  );
+function getOverallConfidence(stats) {
+  return THREAT_CATEGORIES.reduce((acc, c) => {
+    const cnt = Number(stats[c.label]?.count ?? 0);
+    const conf = Number(stats[c.label]?.avg_confidence ?? 0);
+    acc.count += cnt;
+    acc.score += cnt * conf;
+    return acc;
+  }, { count: 0, score: 0 });
 }
+
+/* ─────────────────────────────────────────────── */
 
 function App() {
   const [trafficFeed, setTrafficFeed] = useState([]);
   const [summaryStats, setSummaryStats] = useState(() => createEmptyStats());
   const [alertLog, setAlertLog] = useState([]);
-  const [newestRowId, setNewestRowId] = useState("");
   const [feedStatus, setFeedStatus] = useState("connecting");
   const [captureStatus, setCaptureStatus] = useState(DEFAULT_CAPTURE_STATUS);
   const [isPageVisible, setIsPageVisible] = useState(
     () => document.visibilityState === "visible"
   );
-  const [chartData, setChartData] = useState(() =>
-    createConfidenceData(createEmptyStats())
-  );
-  const chartTimerRef = useRef(null);
-  const latestChartDataRef = useRef(chartData);
+  const pendingThreatEventsRef = useRef([]);
+  const latestNormalEventRef = useRef(null);
+  const hasHydratedRef = useRef(false);
   const performanceMode = isEnvEnabled(import.meta.env.PERFORMANCE_MODE);
 
+  /* ─── Load capture state; event counters belong to this browser session ─── */
   const hydrateDashboard = useCallback(async () => {
-    const [statsResponse, logsResponse, captureResponse] = await Promise.all([
-      fetch(`${API_BASE_URL}/stats`),
-      fetch(`${API_BASE_URL}/logs?limit=${MAX_FEED_ROWS}&offset=0`),
-      fetch(`${API_BASE_URL}/capture/status`)
-    ]);
-
-    if (!statsResponse.ok || !logsResponse.ok || !captureResponse.ok) {
-      throw new Error("Failed to load backend dashboard state.");
+    const captureRes = await fetch(`${API_BASE_URL}/capture/status`);
+    if (!captureRes.ok) {
+      throw new Error("Failed to load backend capture state.");
     }
-
-    const statsPayload = await statsResponse.json();
-    const logsPayload = await logsResponse.json();
-    const capturePayload = await captureResponse.json();
-
-    const nextStats = normalizeStats(statsPayload);
-    const newestFirstRows = (logsPayload.items ?? []).map(normalizeConnection).slice(0, MAX_FEED_ROWS);
-    const chronologicalRows = [...newestFirstRows].reverse();
-    const nextConfidenceData = createConfidenceData(nextStats);
-
-    setSummaryStats(nextStats);
-    setTrafficFeed(newestFirstRows);
-    setAlertLog(
-      chronologicalRows
-        .filter((connection) => connection.classification !== BENIGN_LABEL)
-        .slice(-MAX_ALERT_ROWS)
-        .map(toAlertEntry)
-    );
-    setNewestRowId(newestFirstRows[0]?.id ?? "");
-    setCaptureStatus(capturePayload);
-    setChartData(nextConfidenceData);
-    latestChartDataRef.current = nextConfidenceData;
+    setCaptureStatus(await captureRes.json());
   }, []);
 
+  /* ─── WebSocket handler ─── */
   const handleSocketPayload = useCallback((payload) => {
     const rawItems = Array.isArray(payload?.items) ? payload.items : [payload];
     const connections = rawItems
-      .filter((item) => item && item.src_ip && item.dst_ip)
+      .filter(item => item && item.src_ip && item.dst_ip)
       .map(normalizeConnection);
 
-    if (connections.length === 0) {
-      return;
+    if (connections.length === 0) return;
+
+    for (const connection of connections) {
+      if (connection.classification === BENIGN_LABEL) {
+        // Normal traffic can arrive hundreds of times per second. Keep the latest
+        // sample visible without delaying higher-priority threat events.
+        latestNormalEventRef.current = connection;
+      } else {
+        pendingThreatEventsRef.current.push(connection);
+      }
     }
 
-    const nextAlerts = connections
-      .filter((connection) => connection.classification !== BENIGN_LABEL)
-      .map(toAlertEntry);
-    const newestConnection = connections.at(-1);
+    if (pendingThreatEventsRef.current.length > MAX_PENDING_THREAT_EVENTS) {
+      pendingThreatEventsRef.current.splice(
+        0,
+        pendingThreatEventsRef.current.length - MAX_PENDING_THREAT_EVENTS
+      );
+    }
 
+    // Capture status updates immediately. Dashboard counters are updated later by
+    // the same paced step that displays the selected event, keeping them in sync.
     startTransition(() => {
-      setTrafficFeed((currentRows) =>
-        connections.reduce(
-          (nextRows, connection) => [connection, ...nextRows].slice(0, MAX_FEED_ROWS),
-          currentRows
-        )
-      );
-      setSummaryStats((currentStats) =>
-        connections.reduce(updateStatsWithConnection, currentStats)
-      );
-      setNewestRowId(newestConnection?.id ?? "");
-      setCaptureStatus((currentStatus) => ({
-        ...currentStatus,
-        mode: payload.capture_mode ?? currentStatus.mode
+      setCaptureStatus(cur => ({
+        ...cur,
+        mode: payload.capture_mode ?? cur.mode
       }));
-
-      if (nextAlerts.length > 0) {
-        setAlertLog((currentAlerts) =>
-          [...currentAlerts, ...nextAlerts].slice(-MAX_ALERT_ROWS)
-        );
-      }
     });
   }, []);
 
+  /* ─── Pace visual events so radar blips and feed entries remain readable ─── */
   useEffect(() => {
-    const handleVisibilityChange = () => {
-      setIsPageVisible(document.visibilityState === "visible");
+    const displayNextEvent = () => {
+      const connection = pendingThreatEventsRef.current.shift()
+        ?? latestNormalEventRef.current;
+
+      if (!connection) return;
+      if (connection === latestNormalEventRef.current) {
+        latestNormalEventRef.current = null;
+      }
+
+      startTransition(() => {
+        setTrafficFeed(cur => [connection, ...cur].slice(0, MAX_FEED_ROWS));
+        setSummaryStats(cur => updateStatsWithConnection(cur, connection));
+        if (connection.classification !== BENIGN_LABEL) {
+          setAlertLog(cur => [...cur, toAlertEntry(connection)].slice(-MAX_ALERT_ROWS));
+        }
+      });
     };
 
-    document.addEventListener("visibilitychange", handleVisibilityChange);
-    return () => {
-      document.removeEventListener("visibilitychange", handleVisibilityChange);
-    };
+    const intervalId = window.setInterval(displayNextEvent, EVENT_DISPLAY_INTERVAL_MS);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  /* ─── Visibility ─── */
+  useEffect(() => {
+    const handler = () => setIsPageVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", handler);
+    return () => document.removeEventListener("visibilitychange", handler);
   }, []);
 
   useEffect(() => {
     document.documentElement.dataset.reduceMotion =
       performanceMode || !isPageVisible ? "true" : "false";
-
-    return () => {
-      delete document.documentElement.dataset.reduceMotion;
-    };
+    return () => { delete document.documentElement.dataset.reduceMotion; };
   }, [isPageVisible, performanceMode]);
 
-  useEffect(() => {
-    if (isPageVisible || chartTimerRef.current === null) {
-      return;
-    }
-
-    window.clearTimeout(chartTimerRef.current);
-    chartTimerRef.current = null;
-  }, [isPageVisible]);
-
-  const confidenceSnapshot = useMemo(
-    () => createConfidenceData(summaryStats),
-    [summaryStats]
-  );
-
-  useEffect(() => {
-    latestChartDataRef.current = confidenceSnapshot;
-    if (!isPageVisible || chartTimerRef.current !== null) {
-      return;
-    }
-
-    chartTimerRef.current = window.setTimeout(() => {
-      chartTimerRef.current = null;
-      setChartData(latestChartDataRef.current);
-    }, CHART_UPDATE_DELAY_MS);
-  }, [confidenceSnapshot, isPageVisible]);
-
-  useEffect(() => {
-    return () => {
-      if (chartTimerRef.current !== null) {
-        window.clearTimeout(chartTimerRef.current);
-      }
-    };
-  }, []);
-
+  /* ─── Connection lifecycle ─── */
   useEffect(() => {
     let isDisposed = false;
     let reconnectTimerId;
     let socket;
 
-    const clearReconnectTimer = () => {
-      if (reconnectTimerId) {
-        window.clearTimeout(reconnectTimerId);
-        reconnectTimerId = null;
-      }
+    const clearReconnect = () => {
+      if (reconnectTimerId) { window.clearTimeout(reconnectTimerId); reconnectTimerId = null; }
     };
-
     const closeSocket = () => {
-      clearReconnectTimer();
-      if (socket) {
-        socket.close();
-        socket = null;
-      }
+      clearReconnect();
+      if (socket) { socket.close(); socket = null; }
     };
 
     const connectFeed = () => {
-      if (isDisposed || !isPageVisible) {
-        return;
-      }
-
-      setFeedStatus((currentStatus) =>
-        currentStatus === "live" ? "live" : "connecting"
-      );
-
+      if (isDisposed || !isPageVisible) return;
+      setFeedStatus(cur => cur === "live" ? "live" : "connecting");
       socket = new WebSocket(WS_FEED_URL);
 
       socket.addEventListener("open", () => {
-        if (isDisposed) {
-          return;
-        }
-
+        if (isDisposed) return;
         setFeedStatus("live");
         socket.send("subscribe");
       });
-
       socket.addEventListener("message", (event) => {
-        if (isDisposed || document.visibilityState !== "visible") {
-          return;
-        }
-
+        if (isDisposed || document.visibilityState !== "visible") return;
         handleSocketPayload(JSON.parse(event.data));
       });
-
       socket.addEventListener("error", () => {
-        if (!isDisposed) {
-          setFeedStatus("error");
-        }
+        if (!isDisposed) setFeedStatus("error");
       });
-
       socket.addEventListener("close", () => {
         socket = null;
-        if (isDisposed || !isPageVisible) {
-          return;
-        }
-
+        if (isDisposed || !isPageVisible) return;
         setFeedStatus("reconnecting");
         reconnectTimerId = window.setTimeout(connectFeed, RECONNECT_DELAY_MS);
       });
     };
 
     const bootstrap = async () => {
-      try {
-        await hydrateDashboard();
-      } catch (error) {
-        console.error("CyberWatch AI failed to hydrate from the backend.", error);
-        if (!isDisposed) {
-          setFeedStatus("error");
+      if (!hasHydratedRef.current) {
+        try {
+          await hydrateDashboard();
+          hasHydratedRef.current = true;
+        } catch (err) {
+          console.error("CyberWatch AI failed to hydrate.", err);
+          if (!isDisposed) setFeedStatus("error");
         }
       }
-
-      if (!isDisposed && isPageVisible) {
-        connectFeed();
-      }
+      if (!isDisposed && isPageVisible) connectFeed();
     };
 
-    if (isPageVisible) {
-      bootstrap();
-    } else {
-      closeSocket();
-    }
-
-    return () => {
-      isDisposed = true;
-      closeSocket();
-    };
+    if (isPageVisible) { bootstrap(); } else { closeSocket(); }
+    return () => { isDisposed = true; closeSocket(); };
   }, [handleSocketPayload, hydrateDashboard, isPageVisible]);
 
+  /* ─── Derived data ─── */
   const summaryCards = useMemo(() => {
-    const totalConnections = THREAT_CATEGORIES.reduce(
-      (total, category) => total + (summaryStats[category.label]?.count ?? 0),
-      0
+    const total = THREAT_CATEGORIES.reduce(
+      (sum, c) => sum + (summaryStats[c.label]?.count ?? 0), 0
     );
-
-    return THREAT_CATEGORIES.map((category) => {
-      const count = summaryStats[category.label]?.count ?? 0;
+    return THREAT_CATEGORIES.map(c => {
+      const count = summaryStats[c.label]?.count ?? 0;
       return {
-        ...category,
+        ...c,
         count,
-        avgConfidence: Number(summaryStats[category.label]?.avg_confidence ?? 0),
-        share: totalConnections === 0 ? 0 : Math.round((count / totalConnections) * 100)
+        avgConfidence: Number(summaryStats[c.label]?.avg_confidence ?? 0),
+        share: total === 0 ? 0 : Math.round((count / total) * 100)
       };
     });
   }, [summaryStats]);
 
   const displayRows = useMemo(() => [...trafficFeed].reverse(), [trafficFeed]);
   const totalConnections = useMemo(
-    () => summaryCards.reduce((total, card) => total + card.count, 0),
-    [summaryCards]
+    () => summaryCards.reduce((sum, c) => sum + c.count, 0), [summaryCards]
   );
   const suspiciousConnections = useMemo(
-    () => getSuspiciousCount(summaryStats),
-    [summaryStats]
+    () => getSuspiciousCount(summaryStats), [summaryStats]
   );
   const topThreatLabel = useMemo(
-    () => getTopThreatLabel(summaryStats),
-    [summaryStats]
+    () => getTopThreatLabel(summaryStats), [summaryStats]
+  );
+  const weightedConfidence = useMemo(() => {
+    const { count, score } = getOverallConfidence(summaryStats);
+    return count > 0 ? score / count : 0;
+  }, [summaryStats]);
+
+  /* ─── Recent events for radar blips (last 60) ─── */
+  const radarEvents = useMemo(
+    () => displayRows.slice(-60),
+    [displayRows]
   );
 
+  /* ─────────────────────────────────────────────── */
+  /* RENDER — Command Deck Grid Layout               */
+  /* ─────────────────────────────────────────────── */
   return (
-    <div className="relative min-h-screen overflow-hidden bg-brand-mist text-brand-text">
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 12% 8%, rgba(15, 118, 110, 0.12), transparent 32%), radial-gradient(circle at 88% 92%, rgba(234, 88, 12, 0.1), transparent 36%)"
-        }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 opacity-60"
-        style={{
-          backgroundImage:
-            "linear-gradient(rgba(16, 42, 67, 0.03) 1px, transparent 1px), linear-gradient(90deg, rgba(16, 42, 67, 0.03) 1px, transparent 1px)",
-          backgroundSize: "54px 54px"
-        }}
-      />
-
-      <div className="relative z-10 mx-auto w-full max-w-[1500px] px-4 py-4 sm:px-6 lg:px-8 lg:py-6">
-        <Header
+    <div
+      className="h-screen w-screen overflow-hidden bg-cd-base text-cd-text"
+      style={{
+        display: "grid",
+        // minmax(0, 1fr) lets the center row shrink to the available viewport
+        // height instead of growing to match the alert rail's content.
+        gridTemplateRows: "auto minmax(0, 1fr) auto",
+        gridTemplateColumns: "160px 1fr 240px",
+        gap: "2px"
+      }}
+    >
+      {/* Row 1: Top Strip (spans all columns) */}
+      <div style={{ gridColumn: "1 / -1" }}>
+        <TopStrip
           feedStatus={feedStatus}
           captureStatus={captureStatus}
           isPageVisible={isPageVisible}
-          totalEvents={totalConnections}
-          suspiciousEvents={suspiciousConnections}
-          topThreat={topThreatLabel}
         />
+      </div>
 
-        <main className="mt-5 space-y-5">
-          <ThreatSummaryCards cards={summaryCards} totalConnections={totalConnections} />
-          <div className="grid gap-5 xl:grid-cols-[minmax(0,1.55fr)_minmax(320px,0.85fr)]">
-            <LiveTrafficFeed rows={displayRows} newestRowId={newestRowId} />
-            <AlertLog alerts={alertLog} />
-          </div>
-          <Suspense fallback={<ConfidenceChartFallback />}>
-            <ConfidenceChart data={chartData} />
-          </Suspense>
-        </main>
+      {/* Row 2 Col 1: Left KPI Strip */}
+      <LeftStrip
+        totalConnections={totalConnections}
+        suspiciousConnections={suspiciousConnections}
+        topThreatLabel={topThreatLabel}
+        overallConfidence={weightedConfidence}
+      />
 
-        <p className="mt-5 pb-3 text-center font-mono text-[10px] text-brand-muted">
-          Live updates pause while this tab is hidden and resume automatically when visible.
-        </p>
+      {/* Row 2 Col 2: Central Radar Panel */}
+      <div className="relative min-h-0 overflow-hidden bg-cd-base flex items-center justify-center">
+        {/* Subtle radial glow behind radar */}
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background: "radial-gradient(circle at center, rgba(63, 169, 245, 0.04) 0%, transparent 60%)"
+          }}
+        />
+        <RadarPanel
+          events={radarEvents}
+          stats={summaryStats}
+          feedStatus={feedStatus}
+        />
+      </div>
+
+      {/* Row 2 Col 3: Right Alert Strip */}
+      <RightStrip alerts={alertLog} />
+
+      {/* Row 3: Bottom Strip (spans all columns) */}
+      <div style={{ gridColumn: "1 / -1" }}>
+        <BottomStrip
+          feedRows={displayRows}
+          summaryCards={summaryCards}
+          totalConnections={totalConnections}
+        />
       </div>
     </div>
   );

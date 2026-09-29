@@ -151,15 +151,27 @@ async def run_feed(app: Any) -> None:
         for sample, prediction in zip(samples, predictions):
             timestamp = datetime.utcnow()
             display = sample["display"]
+            raw_detection = sample.get("detection")
+            detection = raw_detection if isinstance(raw_detection, dict) else None
             event_id = f"{timestamp.isoformat(timespec='microseconds')}-{len(payload_items)}"
+
+            if detection is not None:
+                classification = str(detection["classification"])
+                confidence = float(str(detection["evidence_score"]))
+                detection_source = "behavior"
+            else:
+                classification = str(prediction["classification"])
+                confidence = float(str(prediction["confidence"]))
+                detection_source = "model"
+
             log_entries.append(
                 PredictionLogWrite(
                     timestamp=timestamp,
                     src_ip=str(display["src_ip"]),
                     dst_ip=str(display["dst_ip"]),
                     protocol=str(display["protocol"]),
-                    classification=str(prediction["classification"]),
-                    confidence=float(prediction["confidence"]),
+                    classification=classification,
+                    confidence=confidence,
                 )
             )
             payload_items.append(
@@ -169,8 +181,13 @@ async def run_feed(app: Any) -> None:
                     "src_ip": display["src_ip"],
                     "dst_ip": display["dst_ip"],
                     "protocol": display["protocol"],
-                    "classification": prediction["classification"],
-                    "confidence": prediction["confidence"],
+                    "classification": classification,
+                    "confidence": confidence,
+                    "detection_source": detection_source,
+                    "rule_id": detection.get("rule_id") if detection else None,
+                    "evidence": detection.get("evidence") if detection else None,
+                    "model_classification": prediction["classification"],
+                    "model_confidence": prediction["confidence"],
                 }
             )
 

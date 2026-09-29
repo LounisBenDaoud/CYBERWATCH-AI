@@ -4,55 +4,73 @@ export default {
   theme: {
     extend: {
       colors: {
-        brand: {
-          mist: "#f2f7f7",
-          canvas: "#ffffff",
-          panel: "#f8fbfc",
-          border: "#d7e3e8",
-          text: "#102a43",
-          muted: "#486581",
-          primary: "#0f766e",
-          primarysoft: "#dff8f6",
-          accent: "#ea580c",
-          accentsoft: "#ffedd5",
-          success: "#15803d",
-          successsoft: "#dcfce7",
-          info: "#2563eb",
-          infosoft: "#dbeafe",
-          danger: "#dc2626",
-          dangersoft: "#fee2e2"
+        cd: {
+          base: "rgb(var(--cd-base) / <alpha-value>)",
+          surface: "rgb(var(--cd-surface) / <alpha-value>)",
+          elevated: "rgb(var(--cd-elevated) / <alpha-value>)",
+          border: "rgb(var(--cd-border) / <alpha-value>)",
+          ice: "rgb(var(--cd-ice) / <alpha-value>)",
+          steel: "rgb(var(--cd-steel) / <alpha-value>)",
+          phosphor: "rgb(var(--cd-phosphor) / <alpha-value>)",
+          critical: "rgb(var(--cd-critical) / <alpha-value>)",
+          warning: "rgb(var(--cd-warning) / <alpha-value>)",
+          safe: "rgb(var(--cd-safe) / <alpha-value>)",
+          magenta: "rgb(var(--cd-magenta) / <alpha-value>)",
+          text: "rgb(var(--cd-text) / <alpha-value>)",
+          muted: "rgb(var(--cd-muted) / <alpha-value>)",
+          dim: "rgb(var(--cd-dim) / <alpha-value>)"
         }
       },
       fontFamily: {
-        sans: ["IBM Plex Sans", "sans-serif"],
-        display: ["Sora", "sans-serif"],
+        sans: ["Space Grotesk", "sans-serif"],
+        display: ["Chakra Petch", "sans-serif"],
         mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "monospace"]
       },
       boxShadow: {
-        panel: "0 22px 44px -30px rgba(16, 42, 67, 0.45)",
-        card: "0 14px 30px -24px rgba(16, 42, 67, 0.38)"
+        "glow-ice": "0 0 12px rgba(63, 169, 245, 0.15), 0 0 24px rgba(63, 169, 245, 0.06)",
+        "glow-critical": "0 0 12px rgba(255, 23, 68, 0.2), 0 0 24px rgba(255, 23, 68, 0.08)",
+        "glow-phosphor": "0 0 10px rgba(57, 255, 106, 0.15), 0 0 20px rgba(57, 255, 106, 0.06)"
       },
       keyframes: {
-        "fade-up": {
-          "0%": { opacity: "0", transform: "translateY(14px)" },
-          "100%": { opacity: "1", transform: "translateY(0)" }
+        "radar-sweep": {
+          "0%": { transform: "rotate(0deg)" },
+          "100%": { transform: "rotate(360deg)" }
         },
-        "pulse-dot": {
-          "0%, 100%": { transform: "scale(1)", opacity: "0.55" },
-          "50%": { transform: "scale(1.35)", opacity: "1" }
+        "blip-ping": {
+          "0%": { transform: "scale(1)", opacity: "1" },
+          "70%": { transform: "scale(2.5)", opacity: "0" },
+          "100%": { transform: "scale(2.5)", opacity: "0" }
         },
-        "flash-highlight": {
-          "0%": { backgroundColor: "rgba(15, 118, 110, 0.16)" },
-          "100%": { backgroundColor: "rgba(255, 255, 255, 0)" }
+        "blip-idle": {
+          "0%, 100%": { opacity: "0.7" },
+          "50%": { opacity: "1" }
+        },
+        "critical-pulse": {
+          "0%, 100%": {
+            boxShadow: "inset 3px 0 8px rgba(255, 23, 68, 0.15), 0 0 8px rgba(255, 23, 68, 0.1)"
+          },
+          "50%": {
+            boxShadow: "inset 3px 0 16px rgba(255, 23, 68, 0.3), 0 0 20px rgba(255, 23, 68, 0.15)"
+          }
+        },
+        "ticker-scroll": {
+          "0%": { transform: "translateX(0)" },
+          "100%": { transform: "translateX(-50%)" }
+        },
+        "fade-in": {
+          "0%": { opacity: "0" },
+          "100%": { opacity: "1" }
         }
       },
       animation: {
-        "fade-up": "fade-up 340ms ease-out forwards",
-        "pulse-dot": "pulse-dot 1.4s ease-in-out infinite",
-        "flash-highlight": "flash-highlight 900ms ease-out"
+        "radar-sweep": "radar-sweep 4s linear infinite",
+        "blip-ping": "blip-ping 1s ease-out forwards",
+        "blip-idle": "blip-idle 2s ease-in-out infinite",
+        "critical-pulse": "critical-pulse 2s ease-in-out infinite",
+        "ticker-scroll": "ticker-scroll 30s linear infinite",
+        "fade-in": "fade-in 300ms ease-out forwards"
       }
     }
   },
   plugins: []
 };
-
