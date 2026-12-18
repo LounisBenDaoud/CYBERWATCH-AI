@@ -11,7 +11,7 @@ import LeftStrip from "./components/LeftStrip";
 import RadarPanel from "./components/RadarPanel";
 import RightStrip from "./components/RightStrip";
 import BottomStrip from "./components/BottomStrip";
-import { BENIGN_LABEL, THREAT_CATEGORIES } from "./data/mockData";
+import { BENIGN_LABEL, THREAT_CATEGORIES } from "./data/threatCategories";
 
 const browserHost = window.location.hostname || "127.0.0.1";
 const wsProtocol = window.location.protocol === "https:" ? "wss" : "ws";
@@ -170,6 +170,12 @@ function App() {
 
   /* ─── WebSocket handler ─── */
   const handleSocketPayload = useCallback((payload) => {
+    if (payload.capture_status || payload.capture_mode) {
+      setCaptureStatus(current => ({
+        ...current, ...payload.capture_status,
+        mode: payload.capture_status?.mode ?? payload.capture_mode ?? current.mode,
+      }));
+    }
     const rawItems = Array.isArray(payload?.items) ? payload.items : [payload];
     const connections = rawItems
       .filter(item => item && item.src_ip && item.dst_ip)
@@ -194,14 +200,6 @@ function App() {
       );
     }
 
-    // Capture status updates immediately. Dashboard counters are updated later by
-    // the same paced step that displays the selected event, keeping them in sync.
-    startTransition(() => {
-      setCaptureStatus(cur => ({
-        ...cur,
-        mode: payload.capture_mode ?? cur.mode
-      }));
-    });
   }, []);
 
   /* ─── Pace visual events so radar blips and feed entries remain readable ─── */
@@ -356,6 +354,9 @@ function App() {
           captureStatus={captureStatus}
           isPageVisible={isPageVisible}
         />
+        {["unavailable", "stopped"].includes(captureStatus.mode) && <div className="capture-unavailable" role="alert">
+          <strong>Live capture is unavailable</strong><span>{captureStatus.detail}</span>
+        </div>}
       </div>
 
       {/* Row 2 Col 1: Left KPI Strip */}
@@ -379,12 +380,12 @@ function App() {
         <RadarPanel
           events={radarEvents}
           stats={summaryStats}
-          feedStatus={feedStatus}
+          feedStatus={["unavailable", "stopped"].includes(captureStatus.mode) ? "error" : feedStatus}
         />
       </div>
 
       {/* Row 2 Col 3: Right Alert Strip */}
-      <RightStrip alerts={alertLog} />
+      <RightStrip alerts={alertLog} monitoringActive={captureStatus.mode === "live" && feedStatus === "live"} />
 
       {/* Row 3: Bottom Strip (spans all columns) */}
       <div style={{ gridColumn: "1 / -1" }}>

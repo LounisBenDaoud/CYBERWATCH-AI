@@ -1,5 +1,5 @@
 import { memo, useMemo } from "react";
-import { BENIGN_LABEL, THREAT_CATEGORIES } from "../data/mockData";
+import { BENIGN_LABEL, THREAT_CATEGORIES } from "../data/threatCategories";
 
 /*
  * LeftStrip — narrow vertical KPI rail.

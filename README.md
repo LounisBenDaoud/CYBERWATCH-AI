@@ -9,7 +9,7 @@ behavioral detection rules, SQLite event history, and a React dashboard.
 
 ## Features
 
-- Live IPv4 packet capture with automatic simulated-traffic fallback
+- Live IPv4 packet capture with explicit capture status and error reporting
 - CICIDS2017-aligned machine-learning pipeline
 - Behavioral detection for port scans, authentication attacks, web attacks, exploit
   probes, botnet-style beaconing, and denial-of-service patterns
@@ -87,24 +87,20 @@ python model\evaluate.py
 For real traffic, open PowerShell as Administrator:
 
 ```powershell
-$env:CYBERWATCH_CAPTURE_MODE="auto"
 python -m uvicorn backend.main:app --reload
 ```
 
 To bind capture to a particular local IPv4 interface:
 
 ```powershell
-$env:CYBERWATCH_CAPTURE_MODE="auto"
 $env:CYBERWATCH_CAPTURE_INTERFACE="192.168.1.10"
 python -m uvicorn backend.main:app --reload
 ```
 
-For guaranteed demonstration traffic without capture privileges:
-
-```powershell
-$env:CYBERWATCH_CAPTURE_MODE="simulate"
-python -m uvicorn backend.main:app --reload
-```
+The dashboard monitors real traffic only. If live capture cannot start, the backend
+remains available and reports `unavailable`; the dashboard shows **NET:OFF** and
+the capture error. Run with capture privileges and choose the correct interface to
+restore monitoring.
 
 The backend must be started from the repository root so imports such as
 `backend.main` resolve correctly.
@@ -140,8 +136,6 @@ Values are clamped between 250 and 10,000 milliseconds.
 
 | Variable | Purpose |
 |---|---|
-| `CYBERWATCH_CAPTURE_MODE=auto` | Attempt live capture and fall back to simulation if unavailable |
-| `CYBERWATCH_CAPTURE_MODE=simulate` | Always use generated CICIDS2017-style traffic |
 | `CYBERWATCH_CAPTURE_INTERFACE=<IPv4>` | Bind live capture to a specific local IPv4 address |
 | `PERFORMANCE_MODE=true` | Reduce capture and processing frequency on constrained systems |
 

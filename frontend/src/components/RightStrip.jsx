@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
-import { THREAT_CATEGORIES } from "../data/mockData";
+import { THREAT_CATEGORIES } from "../data/threatCategories";
 
 /*
  * RightStrip — narrow vertical rail for the Priority Alert Log.
@@ -13,7 +13,7 @@ const CATEGORY_COLORS = THREAT_CATEGORIES.reduce((map, cat) => {
   return map;
 }, {});
 
-const RightStrip = memo(function RightStrip({ alerts = [] }) {
+const RightStrip = memo(function RightStrip({ alerts = [], monitoringActive = false }) {
   const scrollRef = useRef(null);
   const hasCritical = alerts.some(a =>
     a.classification === "DoS/DDoS" || a.classification === "Exploit"
@@ -51,7 +51,7 @@ const RightStrip = memo(function RightStrip({ alerts = [] }) {
         {displayAlerts.length === 0 ? (
           <div className="flex items-center justify-center h-full">
             <p className="text-[9px] text-cd-dim text-center">
-              No alerts.<br />Monitoring active.
+              No alerts.<br />{monitoringActive ? "Waiting for live traffic." : "Live monitoring is not active."}
             </p>
           </div>
         ) : (

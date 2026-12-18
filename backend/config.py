@@ -16,7 +16,6 @@ PERFORMANCE_MODE = env_flag("PERFORMANCE_MODE", default=False)
 CAPTURE_QUEUE_MAXSIZE = 500
 # Performance mode samples at most one packet every 200ms to reduce parser churn.
 CAPTURE_RATE_LIMIT_SECONDS = 0.2 if PERFORMANCE_MODE else 0.0
-SIMULATED_CAPTURE_INTERVAL_SECONDS = 2.0
 
 # Batched inference amortizes pandas/scikit-learn overhead across multiple packets.
 INFERENCE_BATCH_SIZE = 16 if PERFORMANCE_MODE else 32

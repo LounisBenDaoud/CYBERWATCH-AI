@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BENIGN_LABEL, THREAT_CATEGORIES } from "../data/mockData";
+import { BENIGN_LABEL, THREAT_CATEGORIES } from "../data/threatCategories";
 
 /*
  * RadarPanel — the central hero visualization.
@@ -21,7 +21,7 @@ const OUTER_RING = RINGS[RINGS.length - 1];
 const MAX_BLIPS = 60;
 const BLIP_LIFETIME_MS = 12000;
 
-/* Map category label → fixed angle sector (from mockData) */
+/* Map category label → fixed angle sector */
 const CATEGORY_ANGLE_MAP = THREAT_CATEGORIES.reduce((map, cat) => {
   map[cat.label] = cat.angle;
   return map;

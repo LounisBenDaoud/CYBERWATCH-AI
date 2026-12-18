@@ -25,6 +25,7 @@ class ClientConnection:
     websocket: WebSocket
     last_sent_at: float = 0.0
     latest_capture_mode: str = "initializing"
+    latest_capture_status: dict[str, object] = field(default_factory=dict)
     pending_events: list[dict[str, object]] = field(default_factory=list)
     flush_task: asyncio.Task[None] | None = None
 
@@ -47,6 +48,23 @@ class ConnectionManager:
 
     def has_connections(self) -> bool:
         return bool(self.active_connections)
+
+    async def broadcast_capture_status(self, status: dict[str, object]) -> None:
+        # Send state transitions even when no packets arrive. Packet counters do
+        # not trigger separate messages on every update.
+        state = {key: status.get(key) for key in ("mode", "detail", "interface", "performance_mode")}
+        for connection in list(self.active_connections.values()):
+            if connection.latest_capture_status == state:
+                continue
+            try:
+                await connection.websocket.send_json({
+                    "type": "capture_status", "capture_status": status,
+                    "capture_mode": status["mode"], "items": [],
+                })
+                connection.latest_capture_status = state
+                connection.latest_capture_mode = str(status["mode"])
+            except Exception:
+                self.disconnect(connection.websocket)
 
     async def broadcast_events(
         self,
@@ -133,6 +151,7 @@ async def run_feed(app: Any) -> None:
             continue
 
         traffic_source = app.state.traffic_source
+        await manager.broadcast_capture_status(traffic_source.status())
         samples = await collect_prediction_batch(traffic_source)
         if not samples:
             continue

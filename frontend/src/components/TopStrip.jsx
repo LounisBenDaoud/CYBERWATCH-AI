@@ -18,7 +18,8 @@ const FEED_DOT = {
 
 const CAPTURE_LABELS = {
   live: "NET:LIVE",
-  simulated: "NET:SIM",
+  unavailable: "NET:OFF",
+  stopped: "NET:OFF",
   initializing: "NET:INIT"
 };
 
@@ -42,7 +43,8 @@ const TopStrip = memo(function TopStrip({
     .toUpperCase()
     .replace(",", "");
 
-  const feed = FEED_DOT[feedStatus] ?? FEED_DOT.connecting;
+  const captureUnavailable = ["unavailable", "stopped"].includes(captureStatus.mode);
+  const feed = captureUnavailable ? { color: "bg-cd-critical", label: "CAPTURE OFF" } : FEED_DOT[feedStatus] ?? FEED_DOT.connecting;
   const captureLabel = CAPTURE_LABELS[captureStatus.mode] ?? "NET:INIT";
   const visLabel = isPageVisible ? "UPD:ACTIVE" : "UPD:PAUSED";
 
@@ -55,7 +57,7 @@ const TopStrip = memo(function TopStrip({
         </h1>
         <div className="cd-divider-v h-4 mx-1 opacity-40" />
         <div className="flex items-center gap-1.5">
-          <span className={`inline-block h-2 w-2 rounded-full ${feed.color} ${feedStatus === "live" ? "animate-blip-idle" : ""}`} />
+          <span className={`inline-block h-2 w-2 rounded-full ${feed.color} ${feedStatus === "live" && !captureUnavailable ? "animate-blip-idle" : ""}`} />
           <span className="text-[9px] font-semibold tracking-[0.12em] text-cd-muted">
             {feed.label}
           </span>
@@ -74,7 +76,7 @@ const TopStrip = memo(function TopStrip({
 
       {/* Right — capture + visibility */}
       <div className="flex items-center gap-2">
-        <span className="cd-tag border-cd-ice/30 text-cd-ice bg-cd-ice/5">
+        <span title={captureStatus.detail} className={`cd-tag ${captureUnavailable ? "border-cd-critical/30 text-cd-critical bg-cd-critical/5" : "border-cd-ice/30 text-cd-ice bg-cd-ice/5"}`}>
           {captureLabel}
         </span>
         <span className="cd-tag border-cd-border text-cd-muted bg-cd-surface/50">

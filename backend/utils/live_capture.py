@@ -8,6 +8,7 @@ import struct
 import threading
 import time
 from collections.abc import Sequence
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -16,10 +17,8 @@ from backend.config import (
     CAPTURE_RATE_LIMIT_SECONDS,
     INFERENCE_BATCH_INTERVAL_SECONDS,
     PERFORMANCE_MODE,
-    SIMULATED_CAPTURE_INTERVAL_SECONDS,
 )
 from backend.utils.behavior_detector import LiveBehaviorDetector
-from backend.utils.simulator import generate_simulated_connection
 from model.preprocess import ACTIVE_IDLE_GAP_SECONDS, protocol_name_to_number
 
 SERVICE_PORT_MAP = {
@@ -423,7 +422,6 @@ def _is_dhcp_bootstrap_broadcast(packet: ParsedPacket) -> bool:
 
 class TrafficSourceManager:
     def __init__(self) -> None:
-        self.requested_mode = os.getenv("CYBERWATCH_CAPTURE_MODE", "auto").lower()
         self.interface = os.getenv("CYBERWATCH_CAPTURE_INTERFACE")
         self.mode = "initializing"
         self.detail = "Preparing traffic source."
@@ -431,75 +429,82 @@ class TrafficSourceManager:
         self._queue: queue.Queue[dict[str, Any]] = queue.Queue(maxsize=CAPTURE_QUEUE_MAXSIZE)
         self._capture_socket: RawSocketCapture | None = None
         self._extractor = LiveTrafficFeatureExtractor()
-        self._last_simulated_emit = time.monotonic()
+        self._state_lock = threading.Lock()
         self.performance_mode = PERFORMANCE_MODE
 
     def start(self) -> None:
-        if self.requested_mode in {"simulate", "simulated"}:
-            self.mode = "simulated"
-            self.detail = "Using simulated CICIDS2017-style flow traffic because CYBERWATCH_CAPTURE_MODE=simulate."
-            self._last_simulated_emit = time.monotonic()
+        if self.mode == "live":
             return
-
+        self.stop()
+        with self._state_lock:
+            self.mode = "initializing"
+            self.detail = "Starting live packet capture."
+        self._extractor = LiveTrafficFeatureExtractor()
         try:
             self._capture_socket = RawSocketCapture(
                 bind_interface=self.interface,
                 packet_interval_seconds=CAPTURE_RATE_LIMIT_SECONDS,
                 packet_handler=self._handle_packet,
+                error_handler=self._capture_failed,
             )
             self._capture_socket.start()
-            self.mode = "live"
-            self.interface = self._capture_socket.bound_interface
-            self.detail = (
-                f"Capturing live traffic on interface {self.interface} via raw sockets."
-            )
+            with self._state_lock:
+                if self.mode != "unavailable":
+                    self.mode = "live"
+                    self.interface = self._capture_socket.bound_interface
+                    self.detail = f"Capturing live traffic on interface {self.interface} via raw sockets."
         except Exception as error:
-            self._capture_socket = None
-            self.mode = "simulated"
-            self.detail = (
-                "Live capture unavailable; falling back to the CICIDS2017-style simulator. "
-                f"Reason: {error}"
-            )
-            self._last_simulated_emit = time.monotonic()
+            self.stop()
+            self._capture_failed(error)
 
     def stop(self) -> None:
-        if self._capture_socket is None:
-            return
-        try:
-            self._capture_socket.stop()
-        except Exception:
-            pass
+        with self._state_lock:
+            self.mode = "stopped"
+            self.detail = "Live packet capture is stopped."
+        if self._capture_socket is not None:
+            try:
+                self._capture_socket.stop()
+            except Exception:
+                pass
         self._capture_socket = None
+        self._discard_pending_packets()
+
+    def _discard_pending_packets(self) -> None:
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
+    def _capture_failed(self, error: Exception) -> None:
+        privileges = "Run PowerShell as Administrator" if os.name == "nt" else "Run with raw-socket capture privileges"
+        with self._state_lock:
+            self.mode = "unavailable"
+            self.detail = f"Live capture unavailable: {error}. {privileges} and verify CYBERWATCH_CAPTURE_INTERFACE."
+        self._discard_pending_packets()
 
     async def next_connection(self, timeout: float | None = None) -> dict[str, Any] | None:
         if self.mode == "live":
             try:
                 wait_timeout = timeout if timeout is not None else INFERENCE_BATCH_INTERVAL_SECONDS
-                return await asyncio.to_thread(self._queue.get, True, max(wait_timeout, 0.05))
+                sample = await asyncio.to_thread(self._queue.get, True, max(wait_timeout, 0.05))
+                return sample if self.mode == "live" else None
             except queue.Empty:
                 return None
 
-        remaining = max(
-            SIMULATED_CAPTURE_INTERVAL_SECONDS - (time.monotonic() - self._last_simulated_emit),
-            0.0,
-        )
-        if timeout is not None and remaining > timeout:
-            await asyncio.sleep(timeout)
-            return None
-
-        await asyncio.sleep(remaining)
-        self._last_simulated_emit = time.monotonic()
-        return generate_simulated_connection()
+        # Keep the feed idle without busy-spinning when capture cannot run.
+        await asyncio.sleep(max(timeout if timeout is not None else INFERENCE_BATCH_INTERVAL_SECONDS, 0.05))
+        return None
 
     def status(self) -> dict[str, object]:
-        return {
-            "mode": self.mode,
-            "requested_mode": self.requested_mode,
-            "interface": self.interface,
-            "packet_count": self.packet_count,
-            "detail": self.detail,
-            "performance_mode": self.performance_mode,
-        }
+        with self._state_lock:
+            return {
+                "mode": self.mode,
+                "interface": self.interface,
+                "packet_count": self.packet_count,
+                "detail": self.detail,
+                "performance_mode": self.performance_mode,
+            }
 
     def _handle_packet(self, packet: ParsedPacket) -> None:
         extracted = self._extractor.observe_packet(packet)
@@ -520,10 +525,12 @@ class RawSocketCapture:
         bind_interface: str | None,
         packet_interval_seconds: float,
         packet_handler: Any,
+        error_handler: Callable[[Exception], None] | None = None,
     ) -> None:
         self.bound_interface = bind_interface
         self.packet_interval_seconds = packet_interval_seconds
         self.packet_handler = packet_handler
+        self.error_handler = error_handler
         self._socket: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop_event = threading.Event()
@@ -584,7 +591,9 @@ class RawSocketCapture:
                 raw_packet, _ = self._socket.recvfrom(65535)
             except socket.timeout:
                 continue
-            except OSError:
+            except OSError as error:
+                if not self._stop_event.is_set() and self.error_handler:
+                    self.error_handler(error)
                 break
 
             packet_time = time.time()
