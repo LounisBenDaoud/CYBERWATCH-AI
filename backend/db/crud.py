@@ -27,9 +27,16 @@ CREATE TABLE IF NOT EXISTS prediction_logs (
     dst_ip TEXT NOT NULL,
     protocol TEXT NOT NULL,
     classification TEXT NOT NULL,
-    confidence REAL NOT NULL
+    confidence REAL NOT NULL,
+    rule_id TEXT
 );
 """
+
+# Existing databases created before rule_id existed keep their data; this
+# migration adds the column when it is missing.
+MIGRATE_RULE_ID_SQL = (
+    "ALTER TABLE prediction_logs ADD COLUMN rule_id TEXT"
+)
 
 CREATE_INDEX_SQL = """
 CREATE INDEX IF NOT EXISTS ix_prediction_logs_timestamp
@@ -49,12 +56,13 @@ INSERT INTO prediction_logs (
     dst_ip,
     protocol,
     classification,
-    confidence
-) VALUES (?, ?, ?, ?, ?, ?)
+    confidence,
+    rule_id
+) VALUES (?, ?, ?, ?, ?, ?, ?)
 """
 
 LIST_LOGS_SQL = """
-SELECT id, timestamp, src_ip, dst_ip, protocol, classification, confidence
+SELECT id, timestamp, src_ip, dst_ip, protocol, classification, confidence, rule_id
 FROM prediction_logs
 ORDER BY timestamp DESC
 LIMIT ? OFFSET ?
@@ -87,8 +95,9 @@ class PredictionLogWrite:
     protocol: str
     classification: str
     confidence: float
+    rule_id: str | None = None
 
-    def to_db_tuple(self) -> tuple[str, str, str, str, str, float]:
+    def to_db_tuple(self) -> tuple[str, str, str, str, str, float, str | None]:
         return (
             self.timestamp.isoformat(timespec="seconds"),
             self.src_ip,
@@ -96,6 +105,7 @@ class PredictionLogWrite:
             self.protocol,
             self.classification,
             float(self.confidence),
+            self.rule_id,
         )
 
 
@@ -149,12 +159,19 @@ class AsyncPredictionStore:
         self._write_connection = await aiosqlite.connect(self.database_path)
         await self._configure_connection(self._write_connection)
         await self._write_connection.execute(CREATE_TABLE_SQL)
+        await self._migrate_schema(self._write_connection)
         await self._write_connection.executescript(CREATE_INDEX_SQL)
         await self._write_connection.commit()
 
         self._stopped.clear()
         self._writer_task = asyncio.create_task(self._writer_loop())
         self._cleanup_task = asyncio.create_task(self._cleanup_loop())
+
+    async def _migrate_schema(self, connection: aiosqlite.Connection) -> None:
+        cursor = await connection.execute("PRAGMA table_info(prediction_logs)")
+        columns = {row[1] for row in await cursor.fetchall()}
+        if "rule_id" not in columns:
+            await connection.execute(MIGRATE_RULE_ID_SQL)
 
     async def stop(self) -> None:
         self._stopped.set()

@@ -4,6 +4,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from backend.utils.attack_map import attack_payload
+
 
 FeatureValue = int | float | str
 
@@ -49,8 +51,24 @@ class PredictionLogRead(BaseModel):
     protocol: str
     classification: str
     confidence: float
+    rule_id: str | None = None
+    attack_technique_id: str | None = None
+    attack_technique_name: str | None = None
+    attack_tactic: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+    @model_validator(mode="after")
+    def attach_attack_mapping(self) -> "PredictionLogRead":
+        # Mapping is derived, not stored: the log rows stay schema-stable even
+        # when the ATT&CK tables gain techniques. The persisted rule_id (when
+        # the row came from the behavior detector) gives the precise mapping;
+        # model-only rows fall back to the category mapping.
+        fields = attack_payload(self.classification, self.rule_id)
+        self.attack_technique_id = fields["attack_technique_id"]
+        self.attack_technique_name = fields["attack_technique_name"]
+        self.attack_tactic = fields["attack_tactic"]
+        return self
 
 
 class PredictionLogListResponse(BaseModel):

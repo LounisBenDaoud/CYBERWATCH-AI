@@ -101,6 +101,12 @@ const RightStrip = memo(function RightStrip({ alerts = [], monitoringActive = fa
                         RULE · {alert.ruleId}
                       </div>
                     )}
+                    {alert.attackTechniqueId && (
+                      <div className="mt-0.5 truncate font-mono text-[8px] text-cd-steel" title={`ATT&CK ${alert.attackTechniqueId} — ${alert.attackTechniqueName} (${alert.attackTactic})`}>
+                        ATT&amp;CK · {alert.attackTechniqueId}
+                        {alert.attackTactic ? ` · ${alert.attackTactic}` : ""}
+                      </div>
+                    )}
                   </div>
                 </div>
               );
