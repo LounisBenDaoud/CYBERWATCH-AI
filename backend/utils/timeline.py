@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from backend.utils.labels import NORMAL_DISPLAY_LABEL
 from backend.utils.attack_map import attack_payload
 
 
@@ -26,6 +27,11 @@ def build_campaigns(
     (duration, classifications, ATT&CK techniques, event count).
     """
     gap = timedelta(minutes=gap_minutes)
+
+    # Benign traffic dominates real captures (75 Normal events in a quiet
+    # minute is typical); campaigns are attack narratives, so drop benign
+    # rows before sessionizing.
+    events = [e for e in events if str(e["classification"]) != NORMAL_DISPLAY_LABEL]
 
     # Sort once by (src_ip, timestamp); each source's events are then a
     # contiguous slice that only needs a linear pass.

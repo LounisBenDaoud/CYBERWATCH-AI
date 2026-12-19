@@ -83,6 +83,19 @@ def test_build_campaigns_collects_attack_techniques() -> None:
     assert ids == {"T1046", "T1595.002"}
 
 
+def test_build_campaigns_excludes_normal_traffic() -> None:
+    base = datetime(2026, 1, 1, 1, 0, 0)
+    events = [
+        _make_event(timestamp=base, classification="Normal"),
+        _make_event(timestamp=base + timedelta(seconds=1), classification="PortScan"),
+        _make_event(timestamp=base + timedelta(seconds=2), classification="Normal"),
+    ]
+    campaigns = build_campaigns(events)
+    assert len(campaigns) == 1
+    assert campaigns[0]["event_count"] == 1
+    assert campaigns[0]["classifications"] == {"PortScan": 1}
+
+
 def test_build_campaigns_empty_and_configurable_gap() -> None:
     assert build_campaigns([]) == []
     base = datetime(2026, 1, 1, 1, 0, 0)

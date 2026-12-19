@@ -441,7 +441,7 @@ function App() {
         <button
           type="button"
           onClick={() => setTimelineOpen(true)}
-          className="cd-tag fixed bottom-3 right-3 z-40 border-cd-ice/40 bg-cd-surface/90 text-cd-ice text-[9px] font-mono hover:bg-cd-ice/10"
+          className="cd-tag fixed bottom-3 right-3 z-40 border border-cd-ice/40 bg-cd-base text-cd-ice text-[9px] font-mono hover:bg-cd-ice hover:text-cd-base"
         >
           ◈ Timeline
         </button>
