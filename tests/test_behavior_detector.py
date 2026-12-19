@@ -128,6 +128,72 @@ def test_botnet_beacon_needs_six_attempts_over_four_seconds():
     assert detection.evidence["distinct_source_ports"] == 6
 
 
+def test_unusual_port_beacon_fires_on_non_service_port():
+    detector = LiveBehaviorDetector(enable_generic_beacon=True)
+    for attempt in range(7):
+        assert run_detection(detector, syn_packet(9999, 2000.0 + attempt * 1.5, src_port=43000 + attempt)) is None
+    detection = run_detection(detector, syn_packet(9999, 2010.5, src_port=43007))
+    assert detection is not None
+    assert detection.rule_id == "unusual-port-beacon"
+    assert detection.evidence["distinct_source_ports"] == 8
+    assert detection.evidence["interval_cv"] == pytest.approx(0.0)
+    assert detection.evidence["heuristic_only"] is True
+
+
+@pytest.mark.parametrize("port", [53, 80, 443, 8080, 8443])
+def test_unusual_port_beacon_ignores_common_service_ports(port):
+    detector = LiveBehaviorDetector(enable_generic_beacon=True)
+    for attempt in range(12):
+        assert run_detection(detector, syn_packet(port, 3000.0 + attempt * 1.5, src_port=44000 + attempt)) is None
+
+
+def test_generic_beacon_disabled_by_default(monkeypatch):
+    monkeypatch.delenv("CYBERWATCH_GENERIC_BEACON_ENABLED", raising=False)
+    detector = LiveBehaviorDetector()
+    for attempt in range(12):
+        assert run_detection(detector, syn_packet(9999, 3000.0 + attempt * 1.5, src_port=44000 + attempt)) is None
+    assert not detector._c2_attempts
+
+
+def test_generic_beacon_can_be_enabled_by_environment(monkeypatch):
+    monkeypatch.setenv("CYBERWATCH_GENERIC_BEACON_ENABLED", "true")
+    assert LiveBehaviorDetector().enable_generic_beacon is True
+    assert LiveBehaviorDetector(enable_generic_beacon=False).enable_generic_beacon is False
+
+
+@pytest.mark.parametrize("times", [
+    [0, 0.1, 0.3, 0.5, 1, 1.2, 1.5, 11],  # burst followed by a late retry
+    [0, 4.5, 5, 7, 7.5, 9.5, 10, 14],  # irregular connections
+    [0, 5, 10, 15, 20, 25, 30, 35],  # not enough in the rolling window
+])
+def test_generic_beacon_rejects_nonperiodic_or_sparse_connections(times):
+    detector = LiveBehaviorDetector(enable_generic_beacon=True)
+    for attempt, timestamp in enumerate(times):
+        assert run_detection(detector, syn_packet(9999, 4000 + timestamp, src_port=45000 + attempt)) is None
+
+
+def test_generic_beacon_retransmissions_do_not_count_as_connections():
+    detector = LiveBehaviorDetector(enable_generic_beacon=True)
+    for attempt in range(12):
+        assert run_detection(detector, syn_packet(9999, 5000 + attempt * 1.5)) is None
+
+
+def test_generic_beacon_trusted_destination_is_excluded():
+    detector = LiveBehaviorDetector(enable_generic_beacon=True, beacon_exclusions={(TARGET, 9999)})
+    for attempt in range(12):
+        assert run_detection(detector, syn_packet(9999, 6000 + attempt * 1.5, src_port=46000 + attempt)) is None
+    assert not detector._c2_attempts
+
+
+def test_generic_beacon_cooldown_preserves_deduplication():
+    detector = LiveBehaviorDetector(enable_generic_beacon=True)
+    detections = [
+        run_detection(detector, syn_packet(9999, 7000 + attempt * 1.5, src_port=47000 + attempt))
+        for attempt in range(12)
+    ]
+    assert [item.rule_id for item in detections if item] == ["unusual-port-beacon"]
+
+
 def test_dos_syn_rate_spike_fires_at_250_syns():
     detector = LiveBehaviorDetector()
     detection = None

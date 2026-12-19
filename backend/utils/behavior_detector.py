@@ -3,8 +3,11 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from dataclasses import asdict, dataclass
 import re
+from statistics import fmean, pstdev
 from typing import Protocol, TypeVar
 from urllib.parse import unquote
+
+from backend.config import env_flag
 
 
 AUTHENTICATION_PORTS = {21, 22, 23, 3389}
@@ -13,10 +16,24 @@ PORT_SCAN_MIN_ATTEMPTS = 12
 PORT_SCAN_MIN_PORTS = 12
 BRUTE_FORCE_WINDOW_SECONDS = 30.0
 BRUTE_FORCE_MIN_ATTEMPTS = 8
+# Preserve the existing targeted rule; common HTTPS/development ports are not
+# automatically evidence of C2. Broader periodicity detection is opt-in.
 BOTNET_C2_PORTS = {4444, 6667, 6697}
+# Well-known/service ports excluded from the generic beacon heuristic: periodic
+# connections to these are routine (DNS retries, keep-alives, web traffic), so
+# beaconing detection there would be noise. Anything not listed and not a
+# known C2 port counts as an unusual beacon destination.
+COMMON_SERVICE_PORTS = frozenset(
+    {20, 21, 22, 23, 25, 53, 67, 68, 69, 80, 110, 123, 137, 138, 139, 143,
+     161, 389, 443, 445, 465, 587, 636, 993, 995, 1433, 3306, 3389, 5432,
+     5900, 6379, 8080, 8443, 9200}
+)
 BOTNET_BEACON_WINDOW_SECONDS = 30.0
 BOTNET_BEACON_MIN_ATTEMPTS = 6
 BOTNET_BEACON_MIN_SPAN_SECONDS = 4.0
+# Generic (unusual-port) beaconing demands a steadier pattern before alerting.
+BOTNET_GENERIC_BEACON_MIN_ATTEMPTS = 8
+BOTNET_GENERIC_BEACON_MIN_SPAN_SECONDS = 10.0
 HTTP_SWEEP_WINDOW_SECONDS = 10.0
 HTTP_SWEEP_MIN_REQUESTS = 30
 HTTP_SWEEP_MIN_PATHS = 15
@@ -105,7 +122,19 @@ KeyType = TypeVar("KeyType")
 class LiveBehaviorDetector:
     """Correlates bounded live packet metadata into source-level IDS alerts."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        enable_generic_beacon: bool | None = None,
+        beacon_exclusions: frozenset[tuple[str, int]] | set[tuple[str, int]] = frozenset(),
+    ) -> None:
+        # Periodicity alone cannot distinguish malware from legitimate polling.
+        # Keep the expanded heuristic off until calibrated for the deployment.
+        self.enable_generic_beacon = (
+            env_flag("CYBERWATCH_GENERIC_BEACON_ENABLED")
+            if enable_generic_beacon is None else enable_generic_beacon
+        )
+        self.beacon_exclusions = frozenset(beacon_exclusions)
         self._scan_attempts: dict[tuple[str, str], deque[tuple[float, int]]] = defaultdict(
             lambda: deque(maxlen=4096)
         )
@@ -244,7 +273,12 @@ class LiveBehaviorDetector:
                     if brute_detection is not None:
                         return brute_detection
 
-            if dst_port in BOTNET_C2_PORTS:
+            beacon_watched = (dst_ip, dst_port) not in self.beacon_exclusions and (
+                dst_port in BOTNET_C2_PORTS or (
+                    self.enable_generic_beacon and dst_port not in COMMON_SERVICE_PORTS
+                )
+            )
+            if beacon_watched:
                 c2_attempts = self._c2_attempts[service_key]
                 self._prune_pairs(
                     c2_attempts,
@@ -262,20 +296,54 @@ class LiveBehaviorDetector:
                     if len(c2_attempts) > 1
                     else 0.0
                 )
+                is_known_c2 = dst_port in BOTNET_C2_PORTS
+                min_attempts = (
+                    BOTNET_BEACON_MIN_ATTEMPTS
+                    if is_known_c2
+                    else BOTNET_GENERIC_BEACON_MIN_ATTEMPTS
+                )
+                min_span = (
+                    BOTNET_BEACON_MIN_SPAN_SECONDS
+                    if is_known_c2
+                    else BOTNET_GENERIC_BEACON_MIN_SPAN_SECONDS
+                )
+                interval_cv = None
+                periodic = is_known_c2
+                if not is_known_c2 and len(c2_attempts) >= min_attempts:
+                    # Evaluate only the latest qualifying sequence. A burst plus
+                    # one delayed retry is not a periodic connection pattern.
+                    recent = list(c2_attempts)[-min_attempts:]
+                    intervals = [b[0] - a[0] for a, b in zip(recent, recent[1:])]
+                    mean_interval = fmean(intervals)
+                    if mean_interval > 0:
+                        interval_cv = pstdev(intervals) / mean_interval
+                        periodic = (
+                            min(intervals) > 0
+                            and recent[-1][0] - recent[0][0] >= min_span
+                            and interval_cv <= 0.2
+                        )
                 if (
-                    len(c2_attempts) >= BOTNET_BEACON_MIN_ATTEMPTS
-                    and observed_span >= BOTNET_BEACON_MIN_SPAN_SECONDS
+                    len(c2_attempts) >= min_attempts
+                    and observed_span >= min_span
+                    and periodic
                 ):
+                    rule_id = (
+                        "repeated-c2-beacon"
+                        if is_known_c2
+                        else "unusual-port-beacon"
+                    )
                     botnet_detection = self._emit(
                         now=now,
                         classification="Botnet",
-                        rule_id="repeated-c2-beacon",
-                        evidence_score=93.0,
+                        rule_id=rule_id,
+                        evidence_score=93.0 if is_known_c2 else 70.0,
                         evidence={
                             "attempts_30s": len(c2_attempts),
                             "distinct_source_ports": len(c2_attempts),
                             "destination_port": dst_port,
                             "observed_span_seconds": round(observed_span, 1),
+                            "interval_cv": round(interval_cv, 3) if interval_cv is not None else None,
+                            "heuristic_only": True,
                         },
                         src_ip=src_ip,
                         dst_ip=dst_ip,

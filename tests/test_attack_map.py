@@ -21,6 +21,7 @@ EXPECTED_RULES = {
     "http-probe-sweep",
     "known-exploit-probe",
     "repeated-c2-beacon",
+    "unusual-port-beacon",
 }
 
 EXPECTED_CATEGORIES = {
@@ -55,6 +56,7 @@ def test_every_model_category_has_a_mapping() -> None:
         ("http-probe-sweep", "T1595.003"),
         ("known-exploit-probe", "T1190"),
         ("repeated-c2-beacon", "T1071"),
+        ("unusual-port-beacon", "T1071"),
     ],
 )
 def test_rule_technique_ids(rule_id: str, technique_id: str) -> None:
