@@ -15,6 +15,7 @@ from backend.config import (
     WEBSOCKET_CLIENT_THROTTLE_SECONDS,
 )
 from backend.db.crud import PredictionLogWrite
+from backend.utils.attack_map import attack_payload
 from backend.utils.model_loader import predict_batch
 
 router = APIRouter()
@@ -183,6 +184,8 @@ async def run_feed(app: Any) -> None:
                 confidence = float(str(prediction["confidence"]))
                 detection_source = "model"
 
+            attack_fields = attack_payload(classification, detection.get("rule_id") if detection else None)
+
             log_entries.append(
                 PredictionLogWrite(
                     timestamp=timestamp,
@@ -207,6 +210,7 @@ async def run_feed(app: Any) -> None:
                     "evidence": detection.get("evidence") if detection else None,
                     "model_classification": prediction["classification"],
                     "model_confidence": prediction["confidence"],
+                    **attack_fields,
                 }
             )
 

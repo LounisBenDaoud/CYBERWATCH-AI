@@ -76,6 +76,9 @@ function normalizeConnection(entry) {
     detectionSource: entry.detection_source ?? entry.detectionSource ?? "model",
     ruleId: entry.rule_id ?? entry.ruleId ?? null,
     evidence: entry.evidence ?? null,
+    attackTechniqueId: entry.attack_technique_id ?? entry.attackTechniqueId ?? null,
+    attackTechniqueName: entry.attack_technique_name ?? entry.attackTechniqueName ?? null,
+    attackTactic: entry.attack_tactic ?? entry.attackTactic ?? null,
     modelClassification: entry.model_classification ?? null,
     modelConfidence: Number(entry.model_confidence ?? 0)
   };
@@ -94,7 +97,10 @@ function toAlertEntry(connection) {
     protocol: connection.protocol,
     detectionSource: connection.detectionSource,
     ruleId: connection.ruleId,
-    evidence: connection.evidence
+    evidence: connection.evidence,
+    attackTechniqueId: connection.attackTechniqueId,
+    attackTechniqueName: connection.attackTechniqueName,
+    attackTactic: connection.attackTactic
   };
 }
 
