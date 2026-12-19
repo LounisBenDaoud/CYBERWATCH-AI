@@ -27,5 +27,10 @@ DATABASE_MAX_ROWS = 10_000
 DATABASE_CLEANUP_INTERVAL_SECONDS = 30.0
 DATABASE_CACHE_TTL_SECONDS = 1.0
 
+# Alert correlation timeline: events from the same source IP within this many
+# minutes are grouped into one attack campaign. Configurable via env var.
+TIMELINE_SESSION_GAP_MINUTES = float(os.getenv("CYBERWATCH_TIMELINE_GAP_MINUTES", "10"))
+TIMELINE_MAX_EVENTS = 2000
+
 # Throttling websocket pushes keeps per-client network and render work bounded.
 WEBSOCKET_CLIENT_THROTTLE_SECONDS = 1.0

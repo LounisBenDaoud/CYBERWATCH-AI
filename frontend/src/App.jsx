@@ -11,6 +11,7 @@ import LeftStrip from "./components/LeftStrip";
 import RadarPanel from "./components/RadarPanel";
 import RightStrip from "./components/RightStrip";
 import BottomStrip from "./components/BottomStrip";
+import TimelinePanel from "./components/TimelinePanel";
 import { BENIGN_LABEL, THREAT_CATEGORIES } from "./data/threatCategories";
 
 const browserHost = window.location.hostname || "127.0.0.1";
@@ -160,6 +161,7 @@ function App() {
   const [isPageVisible, setIsPageVisible] = useState(
     () => document.visibilityState === "visible"
   );
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const pendingThreatEventsRef = useRef([]);
   const latestNormalEventRef = useRef(null);
   const hasHydratedRef = useRef(false);
@@ -238,6 +240,16 @@ function App() {
     document.addEventListener("visibilitychange", handler);
     return () => document.removeEventListener("visibilitychange", handler);
   }, []);
+
+  /* ─── Timeline overlay: close on Escape ─── */
+  useEffect(() => {
+    if (!timelineOpen) return undefined;
+    const handler = (event) => {
+      if (event.key === "Escape") setTimelineOpen(false);
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [timelineOpen]);
 
   useEffect(() => {
     document.documentElement.dataset.reduceMotion =
@@ -400,6 +412,39 @@ function App() {
           summaryCards={summaryCards}
           totalConnections={totalConnections}
         />
+
+        {/* Alert correlation timeline — overlay panel toggled from the corner */}
+        {timelineOpen && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+            role="dialog"
+            aria-label="Attack campaign timeline"
+            onClick={() => setTimelineOpen(false)}
+          >
+            <div
+              className="w-full max-w-4xl h-[70vh] bg-cd-surface border border-cd-border shadow-2xl"
+              onClick={e => e.stopPropagation()}
+            >
+              <TimelinePanel apiBaseUrl={API_BASE_URL} />
+              <div className="flex justify-end px-3 py-1.5 border-t border-cd-border/50">
+                <button
+                  type="button"
+                  onClick={() => setTimelineOpen(false)}
+                  className="cd-tag border-cd-border/60 text-cd-muted text-[8px] hover:text-cd-text"
+                >
+                  close [esc]
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => setTimelineOpen(true)}
+          className="cd-tag fixed bottom-3 right-3 z-40 border-cd-ice/40 bg-cd-surface/90 text-cd-ice text-[9px] font-mono hover:bg-cd-ice/10"
+        >
+          ◈ Timeline
+        </button>
       </div>
     </div>
   );
