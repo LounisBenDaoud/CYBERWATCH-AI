@@ -194,6 +194,7 @@ async def run_feed(app: Any) -> None:
                     protocol=str(display["protocol"]),
                     classification=classification,
                     confidence=confidence,
+                    rule_id=(str(detection["rule_id"]) if detection else None),
                 )
             )
             payload_items.append(

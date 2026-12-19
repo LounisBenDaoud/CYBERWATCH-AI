@@ -51,6 +51,7 @@ class PredictionLogRead(BaseModel):
     protocol: str
     classification: str
     confidence: float
+    rule_id: str | None = None
     attack_technique_id: str | None = None
     attack_technique_name: str | None = None
     attack_tactic: str | None = None
@@ -60,8 +61,10 @@ class PredictionLogRead(BaseModel):
     @model_validator(mode="after")
     def attach_attack_mapping(self) -> "PredictionLogRead":
         # Mapping is derived, not stored: the log rows stay schema-stable even
-        # when the ATT&CK tables gain techniques.
-        fields = attack_payload(self.classification, None)
+        # when the ATT&CK tables gain techniques. The persisted rule_id (when
+        # the row came from the behavior detector) gives the precise mapping;
+        # model-only rows fall back to the category mapping.
+        fields = attack_payload(self.classification, self.rule_id)
         self.attack_technique_id = fields["attack_technique_id"]
         self.attack_technique_name = fields["attack_technique_name"]
         self.attack_tactic = fields["attack_tactic"]

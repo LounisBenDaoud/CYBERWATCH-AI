@@ -18,3 +18,4 @@ class PredictionLog(Base):
     protocol: Mapped[str] = mapped_column(String(32), nullable=False)
     classification: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
     confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
