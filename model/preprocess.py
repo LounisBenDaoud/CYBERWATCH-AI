@@ -345,11 +345,22 @@ def _extract_label_series(frame: pd.DataFrame) -> pd.Series:
     if label_column is None:
         raise ValueError("The CICIDS2017 CSV files are missing the `Label` column.")
 
+    raw_labels = frame[label_column]
+    # Rows with missing fields get NaN-padded by the CSV reader; a flow without
+    # a label cannot be used. Check the raw values: _normalize_label_name
+    # stringifies NaN to "nan", which would defeat a mask applied after
+    # normalization. Label-less rows keep a NaN label so the caller's
+    # per-category selection simply never matches them.
+    valid_label_mask = raw_labels.notna() & (raw_labels.astype(str).str.strip() != "")
+    dropped = int((~valid_label_mask).sum())
+    if dropped:
+        print(f"[preprocess] {len(frame)} rows read, {dropped} without a usable label dropped")
     normalized_labels = frame[label_column].map(_normalize_label_name)
+    normalized_labels = normalized_labels.where(valid_label_mask)
     unknown_labels = sorted(
         {
             label
-            for label in normalized_labels.unique()
+            for label in normalized_labels.dropna().unique()
             if label and label not in RAW_LABEL_TO_CATEGORY
         }
     )
@@ -365,6 +376,7 @@ def load_grouped_cicids_dataset(
     dataset_dir: Path | str = DATASET_DIR,
     max_rows_per_category: int | None = MAX_ROWS_PER_CATEGORY,
     random_state: int = TRAIN_TEST_SPLIT_SEED,
+    drop_exact_duplicates: bool = True,
 ) -> tuple[pd.DataFrame, pd.Series]:
     category_feature_frames: dict[str, list[pd.DataFrame]] = {
         category: [] for category in THREAT_CATEGORIES
@@ -376,9 +388,18 @@ def load_grouped_cicids_dataset(
         if dataset_path.suffix.lower() == ".parquet":
             dataset = pd.read_parquet(dataset_path)
         else:
-            dataset = pd.read_csv(dataset_path, low_memory=False)
-        feature_frame = _extract_feature_frame(dataset)
+            try:
+                dataset = pd.read_csv(dataset_path, low_memory=False, on_bad_lines="skip")
+            except pd.errors.ParserError:
+                # Fallback for engine-level parse failures: the python engine
+                # is slower but tolerant of malformed rows when told to skip.
+                dataset = pd.read_csv(
+                    dataset_path, low_memory=False, on_bad_lines="skip", engine="python"
+                )
+        # Validate labels before features: an unmapped attack label is the more
+        # actionable error, and feature extraction is the expensive step.
         label_series = _extract_label_series(dataset)
+        feature_frame = _extract_feature_frame(dataset)
 
         for category in THREAT_CATEGORIES:
             if max_rows_per_category is not None:
@@ -416,15 +437,28 @@ def load_grouped_cicids_dataset(
         if not category_frames:
             continue
         category_feature_frame = pd.concat(category_frames, ignore_index=True)
+        if drop_exact_duplicates:
+            # Identical flow rows repeat heavily inside the source CSVs (e.g.
+            # whole bursts recorded byte-identical). Keeping them lets the
+            # random train/test split place a training copy in test, which
+            # inflates holdout scores. Deduplicate before any splitting.
+            before = len(category_feature_frame)
+            category_feature_frame = category_feature_frame.drop_duplicates(
+                keep="first"
+            ).reset_index(drop=True)
+            dropped = before - len(category_feature_frame)
+            if dropped:
+                print(
+                    f"[preprocess] {category}: dropped {dropped} exact duplicate rows "
+                    f"({dropped / max(before, 1):.1%}), {len(category_feature_frame)} unique remain"
+                )
         if 0 < len(category_feature_frame) < MIN_ROWS_PER_CATEGORY:
-            resampled_index = random_generator.choice(
-                category_feature_frame.index.to_numpy(),
-                size=MIN_ROWS_PER_CATEGORY,
-                replace=True,
-            )
-            category_feature_frame = (
-                category_feature_frame.loc[resampled_index]
-                .reset_index(drop=True)
+            # Rare categories are kept intact; duplicating them would both
+            # fabricate samples and leak copies into the test split.
+            print(
+                f"[preprocess] {category}: {len(category_feature_frame)} unique rows, "
+                f"below MIN_ROWS_PER_CATEGORY={MIN_ROWS_PER_CATEGORY}; kept as-is "
+                "(no oversampling to avoid split leakage)"
             )
         feature_frames.append(category_feature_frame)
         label_frames.append(
@@ -467,7 +501,10 @@ def fit_label_encoder(
     label_encoder: LabelEncoder | None = None
 ) -> tuple[pd.Series, pd.Series, LabelEncoder]:
     working_encoder = label_encoder or LabelEncoder()
-    working_encoder.fit(pd.concat([y_train, y_test], ignore_index=True))
+    # Fit on the fixed category list, not on the observed labels: fitting on
+    # train+test reads the test label set into the encoder, and fitting on
+    # train alone would break if a rare category only appears in test.
+    working_encoder.fit(THREAT_CATEGORIES)
 
     encoded_train = pd.Series(
         working_encoder.transform(y_train),
