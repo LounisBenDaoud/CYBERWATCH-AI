@@ -194,7 +194,9 @@ class LiveBehaviorDetector:
                 len(scan_attempts) >= PORT_SCAN_MIN_ATTEMPTS
                 and len(unique_ports) >= PORT_SCAN_MIN_PORTS
             ):
-                return self._emit(
+                # A cooldown suppresses this rule's alert but must not swallow the
+                # lower-priority checks below (brute force and botnet).
+                scan_detection = self._emit(
                     now=now,
                     classification="PortScan",
                     rule_id="vertical-port-scan",
@@ -208,6 +210,8 @@ class LiveBehaviorDetector:
                     dst_port=0,
                     cooldown_seconds=15.0,
                 )
+                if scan_detection is not None:
+                    return scan_detection
 
             if dst_port in AUTHENTICATION_PORTS:
                 auth_attempts = self._auth_attempts[service_key]
@@ -217,7 +221,7 @@ class LiveBehaviorDetector:
                     now - BRUTE_FORCE_WINDOW_SECONDS,
                 )
                 if len(auth_attempts) >= BRUTE_FORCE_MIN_ATTEMPTS:
-                    return self._emit(
+                    brute_detection = self._emit(
                         now=now,
                         classification="BruteForce",
                         rule_id="repeated-auth-connections",
@@ -231,6 +235,8 @@ class LiveBehaviorDetector:
                         dst_port=dst_port,
                         cooldown_seconds=20.0,
                     )
+                    if brute_detection is not None:
+                        return brute_detection
 
             if dst_port in BOTNET_C2_PORTS:
                 c2_attempts = self._c2_attempts[service_key]
@@ -254,7 +260,7 @@ class LiveBehaviorDetector:
                     len(c2_attempts) >= BOTNET_BEACON_MIN_ATTEMPTS
                     and observed_span >= BOTNET_BEACON_MIN_SPAN_SECONDS
                 ):
-                    return self._emit(
+                    botnet_detection = self._emit(
                         now=now,
                         classification="Botnet",
                         rule_id="repeated-c2-beacon",
@@ -270,6 +276,8 @@ class LiveBehaviorDetector:
                         dst_port=dst_port,
                         cooldown_seconds=30.0,
                     )
+                    if botnet_detection is not None:
+                        return botnet_detection
 
             if len(service_syns) >= DOS_SYN_THRESHOLD:
                 return self._emit(

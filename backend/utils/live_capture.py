@@ -101,6 +101,7 @@ class FlowState:
     response_seen: bool = False
     last_emit_ts: float = 0.0
     terminated: bool = False
+    started_by_syn: bool = False
 
 
 def _sequence_stats(values: Sequence[float | int]) -> tuple[float, float, float, float]:
@@ -210,6 +211,16 @@ class LiveTrafficFeatureExtractor:
         if reverse_key in self.flows:
             flow = self.flows[reverse_key]
             flow.response_seen = True
+            if _is_initial_syn(packet) and not flow.started_by_syn:
+                # The response packets can reach the raw socket before the client's
+                # SYN copy does, creating the flow in the server->client direction.
+                # Re-key it so the connection initiator is the flow source.
+                del self.flows[reverse_key]
+                _flip_flow(flow)
+                flow.started_by_syn = True
+                flow.service = self._resolve_service(flow.src_port, flow.dst_port)
+                self.flows[current_key] = flow
+                return flow, "forward"
             return flow, "backward"
 
         flow = self.flows.get(current_key)
@@ -229,6 +240,7 @@ class LiveTrafficFeatureExtractor:
             last_seen_ts=packet.timestamp,
             current_active_start_ts=packet.timestamp,
             last_packet_ts=packet.timestamp,
+            started_by_syn=_is_initial_syn(packet),
         )
         self.flows[current_key] = flow
         return flow, "forward"
@@ -400,6 +412,34 @@ class LiveTrafficFeatureExtractor:
         ]
         for key in stale_keys:
             self.flows.pop(key, None)
+
+
+def _is_initial_syn(packet: ParsedPacket) -> bool:
+    return (
+        packet.protocol_name == "tcp"
+        and "S" in packet.tcp_flags
+        and "A" not in packet.tcp_flags
+    )
+
+
+def _flip_flow(flow: FlowState) -> None:
+    """Swap the flow's endpoints and per-direction counters in place."""
+    flow.src_ip, flow.dst_ip = flow.dst_ip, flow.src_ip
+    flow.src_port, flow.dst_port = flow.dst_port, flow.src_port
+    flow.forward_timestamps, flow.backward_timestamps = (
+        flow.backward_timestamps,
+        flow.forward_timestamps,
+    )
+    flow.forward_lengths, flow.backward_lengths = flow.backward_lengths, flow.forward_lengths
+    flow.forward_header_length, flow.backward_header_length = (
+        flow.backward_header_length,
+        flow.forward_header_length,
+    )
+    flow.init_window_forward, flow.init_window_backward = (
+        flow.init_window_backward,
+        flow.init_window_forward,
+    )
+    flow.fwd_psh_flags, flow.bwd_psh_flags = flow.bwd_psh_flags, flow.fwd_psh_flags
 
 
 def _is_dhcp_bootstrap_broadcast(packet: ParsedPacket) -> bool:
