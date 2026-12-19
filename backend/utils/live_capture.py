@@ -440,6 +440,10 @@ def _flip_flow(flow: FlowState) -> None:
         flow.init_window_forward,
     )
     flow.fwd_psh_flags, flow.bwd_psh_flags = flow.bwd_psh_flags, flow.fwd_psh_flags
+    # Before the SYN arrived, every packet on this flow came from the server, so
+    # the forward payload counter actually holds server-side counts. The flipped
+    # forward direction starts with the (payload-less) SYN, so reset it.
+    flow.act_data_pkt_fwd = 0
 
 
 def _is_dhcp_bootstrap_broadcast(packet: ParsedPacket) -> bool:

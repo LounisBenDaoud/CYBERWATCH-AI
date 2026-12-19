@@ -147,7 +147,9 @@ class LiveBehaviorDetector:
         if protocol_name == "tcp":
             exploit_signature = self._match_exploit_signature(packet.application_payload)
             if exploit_signature is not None:
-                return self._emit(
+                # A cooldown suppresses this rule's alert but must not swallow the
+                # lower-priority checks below (web attacks, SYN checks).
+                exploit_detection = self._emit(
                     now=now,
                     classification="Exploit",
                     rule_id="known-exploit-probe",
@@ -161,11 +163,13 @@ class LiveBehaviorDetector:
                     dst_port=dst_port,
                     cooldown_seconds=30.0,
                 )
+                if exploit_detection is not None:
+                    return exploit_detection
 
             http_rule = self._observe_http(packet, now, src_ip, dst_ip, dst_port)
             if http_rule is not None:
                 rule_id, score, evidence = http_rule
-                return self._emit(
+                http_detection = self._emit(
                     now=now,
                     classification="WebAttack",
                     rule_id=rule_id,
@@ -176,6 +180,8 @@ class LiveBehaviorDetector:
                     dst_port=dst_port,
                     cooldown_seconds=20.0,
                 )
+                if http_detection is not None:
+                    return http_detection
 
         is_initial_syn = protocol_name == "tcp" and "S" in tcp_flags and "A" not in tcp_flags
         if is_initial_syn:
@@ -280,7 +286,7 @@ class LiveBehaviorDetector:
                         return botnet_detection
 
             if len(service_syns) >= DOS_SYN_THRESHOLD:
-                return self._emit(
+                syn_detection = self._emit(
                     now=now,
                     classification="DoS/DDoS",
                     rule_id="syn-rate-spike",
@@ -294,9 +300,11 @@ class LiveBehaviorDetector:
                     dst_port=dst_port,
                     cooldown_seconds=15.0,
                 )
+                if syn_detection is not None:
+                    return syn_detection
 
         if len(activity) >= DOS_PACKET_THRESHOLD:
-            return self._emit(
+            packet_detection = self._emit(
                 now=now,
                 classification="DoS/DDoS",
                 rule_id="packet-rate-spike",
@@ -307,6 +315,8 @@ class LiveBehaviorDetector:
                 dst_port=0,
                 cooldown_seconds=15.0,
             )
+            if packet_detection is not None:
+                return packet_detection
 
         return None
 
