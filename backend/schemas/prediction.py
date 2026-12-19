@@ -78,6 +78,45 @@ class PredictionLogListResponse(BaseModel):
     items: list[PredictionLogRead]
 
 
+class TimelineEvent(BaseModel):
+    id: int
+    timestamp: datetime
+    dst_ip: str
+    protocol: str
+    classification: str
+    confidence: float
+    rule_id: str | None = None
+    attack_technique_id: str | None = None
+    attack_technique_name: str | None = None
+    attack_tactic: str | None = None
+
+
+class TimelineTechnique(BaseModel):
+    technique_id: str
+    technique_name: str | None = None
+    tactic: str | None = None
+
+
+class TimelineCampaign(BaseModel):
+    src_ip: str
+    dst_ips: list[str]
+    event_count: int
+    started_at: datetime
+    ended_at: datetime
+    duration_seconds: int
+    avg_confidence: float
+    classifications: dict[str, int]
+    techniques: list[TimelineTechnique]
+    events: list[TimelineEvent]
+
+
+class TimelineResponse(BaseModel):
+    gap_minutes: float
+    campaigns: list[TimelineCampaign]
+    total_campaigns: int
+    total_events: int
+
+
 class ThreatStat(BaseModel):
     count: int
     avg_confidence: float

@@ -14,6 +14,7 @@ from backend.config import (
     DATABASE_CLEANUP_INTERVAL_SECONDS,
     DATABASE_MAX_ROWS,
     DATABASE_WRITE_BATCH_SIZE,
+    TIMELINE_MAX_EVENTS,
 )
 from backend.utils.labels import NORMAL_DISPLAY_LABEL, to_display_classification
 from model.preprocess import THREAT_CATEGORIES
@@ -47,6 +48,9 @@ ON prediction_logs (classification);
 
 CREATE INDEX IF NOT EXISTS ix_prediction_logs_timestamp_classification
 ON prediction_logs (timestamp DESC, classification);
+
+CREATE INDEX IF NOT EXISTS ix_prediction_logs_src_ip_timestamp
+ON prediction_logs (src_ip, timestamp);
 """
 
 INSERT_LOG_SQL = """
@@ -84,6 +88,14 @@ WHERE id NOT IN (
     ORDER BY id DESC
     LIMIT ?
 )
+"""
+
+TIMELINE_EVENTS_SQL = """
+SELECT id, timestamp, src_ip, dst_ip, protocol, classification, confidence, rule_id
+FROM prediction_logs
+WHERE timestamp >= ?
+ORDER BY src_ip ASC, timestamp ASC
+LIMIT ?
 """
 
 
@@ -222,6 +234,13 @@ class AsyncPredictionStore:
             cursor = await connection.execute(COUNT_LOGS_SQL)
             row = await cursor.fetchone()
         return int(row["total"] if row is not None else 0)
+
+    async def fetch_timeline_events(self, *, since: str, limit: int = TIMELINE_MAX_EVENTS) -> list[dict[str, Any]]:
+        """Raw events for the correlation timeline, ordered per source IP."""
+        async with self._open_read_connection() as connection:
+            cursor = await connection.execute(TIMELINE_EVENTS_SQL, (since, limit))
+            rows = await cursor.fetchall()
+        return [dict(row) for row in rows]
 
     async def get_cached_stats(self) -> dict[str, dict[str, float | int]]:
         # A 1-second TTL avoids recomputing aggregate queries on every rapid dashboard

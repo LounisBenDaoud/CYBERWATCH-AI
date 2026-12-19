@@ -44,6 +44,9 @@ RULE_TECHNIQUES: dict[str, AttackTechnique] = {
     "repeated-c2-beacon": AttackTechnique(
         "T1071", "Application Layer Protocol", "Command and Control"
     ),
+    "unusual-port-beacon": AttackTechnique(
+        "T1071", "Application Layer Protocol", "Command and Control"
+    ),
 }
 
 # Model classifications (CICIDS-style labels; "Benign" = benign traffic).

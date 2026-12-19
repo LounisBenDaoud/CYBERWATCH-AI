@@ -12,6 +12,7 @@ from backend.routes.capture import router as capture_router
 from backend.routes.logs import router as logs_router
 from backend.routes.predict import router as predict_router
 from backend.routes.stats import router as stats_router
+from backend.routes.timeline import router as timeline_router
 from backend.utils.live_capture import TrafficSourceManager
 from backend.utils.model_loader import load_model_artifacts
 from backend.websocket.feed import router as websocket_router
@@ -58,6 +59,7 @@ app.add_middleware(
 app.include_router(predict_router)
 app.include_router(logs_router)
 app.include_router(stats_router)
+app.include_router(timeline_router)
 app.include_router(capture_router)
 app.include_router(websocket_router)
 
