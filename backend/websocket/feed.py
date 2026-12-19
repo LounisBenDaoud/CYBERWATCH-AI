@@ -147,10 +147,9 @@ manager = ConnectionManager()
 
 async def run_feed(app: Any) -> None:
     while True:
-        if not manager.has_connections():
-            await asyncio.sleep(1)
-            continue
-
+        # Processing must not depend on the client count: with zero WebSocket
+        # clients the backend still needs to run prediction and persist rows.
+        # Broadcasting is a no-op when there are no connections.
         traffic_source = app.state.traffic_source
         await manager.broadcast_capture_status(traffic_source.status())
         samples = await collect_prediction_batch(traffic_source)
