@@ -216,6 +216,10 @@ class WebhookNotifier:
         if not is_eligible(event):
             return
         now = time.monotonic()
+        # Dedup marks the key as seen here, before delivery: if this event is
+        # later dropped (overflow, failed delivery) an identical follow-up
+        # within the TTL is still suppressed. Accepted trade-off — the
+        # alternative (marking after success) needs delivery-time bookkeeping.
         if self._dedup.is_duplicate(event, now):
             self.suppressed_count += 1
             return
@@ -236,11 +240,14 @@ class WebhookNotifier:
 
     async def stop(self, drain_timeout: float = 5.0) -> None:
         """Graceful shutdown: allow in-flight attempt and a bounded drain,
-        then cancel. stop() while the worker is mid-delivery must not hang."""
+        then cancel. An idle worker exits immediately via a sentinel, so an
+        empty queue never burns the full drain timeout."""
         self._closing = True
         worker = self._worker
         if worker is None:
             return
+        with suppress(asyncio.QueueFull):
+            self._queue.put_nowait(None)  # sentinel: unblocks an idle worker
         try:
             await asyncio.wait_for(asyncio.shield(worker), timeout=drain_timeout)
             return
@@ -255,7 +262,11 @@ class WebhookNotifier:
 
     async def _run(self) -> None:
         while True:
-            event = await self._queue.get()
+            # stop() sends None as a shutdown sentinel; typing ignores the mixed
+            # element type because only sentinel or NotificationEvent arrive.
+            event = await self._queue.get()  # type: ignore[misc]
+            if event is None:
+                return
             pause = self._paused_until - time.monotonic()
             if pause > 0:
                 await asyncio.sleep(min(pause, self._failure_cooldown))
@@ -271,7 +282,11 @@ class WebhookNotifier:
                 status = await asyncio.to_thread(
                     _post_json, self._url, body, self._timeout
                 )
-            except (urllib.error.URLError, OSError, ValueError, ssl.SSLError) as exc:
+            except Exception as exc:
+                # Broad by design: http.client.HTTPException (BadStatusLine,
+                # IncompleteRead, ...) derives from Exception, not OSError — a
+                # garbled response must degrade to a failed attempt, never kill
+                # the worker. Details are not logged: they may echo URL material.
                 logger.warning("webhook delivery error: %s", type(exc).__name__)
                 status = 0
             if 200 <= status < 300:
@@ -280,7 +295,6 @@ class WebhookNotifier:
                 self._paused_until = 0.0
                 self._failed_attempts = 0
                 return
-            self._failed_attempts += 1
             retryable = status == 0 or status >= 500
             if not retryable or attempt >= self._max_attempts:
                 break

@@ -260,3 +260,69 @@ def test_transport_failure_to_dead_port_does_not_crash_worker() -> None:
     n = asyncio.run(scenario())
     assert n.failed_count == 1
     assert n.sent_count == 0
+
+
+class _GarbledReceiver(BaseHTTPRequestHandler):
+    """Responds to the first POST with a malformed HTTP response, then validly
+    to later ones. Exercises the http.client.HTTPException path: a garbled
+    response must cost one failed attempt, never kill the worker."""
+
+    requests = 0
+    valid_bodies: list[dict] = []
+
+    def do_POST(self):  # noqa: N802
+        type(self).requests += 1
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if type(self).requests == 1:
+            # Raw garbage on the socket -> client sees BadStatusLine.
+            self.wfile.write(b"NOT-HTTP/1.1 garbage\r\n\r\n")
+            return
+        type(self).valid_bodies.append(json.loads(body.decode("utf-8")))
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args):  # noqa: N802
+        pass
+
+
+def test_worker_survives_malformed_response_and_delivers_later() -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _GarbledReceiver)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    _GarbledReceiver.requests = 0
+    _GarbledReceiver.valid_bodies = []
+    url = f"http://127.0.0.1:{server.server_address[1]}/hook"
+    try:
+        async def scenario() -> WebhookNotifier:
+            n = WebhookNotifier(
+                url=url, rate_limit=0.0, max_attempts=1, failure_cooldown=0.0
+            )
+            n.start()
+            n.submit(_event(src_ip="10.0.0.1"))
+            await asyncio.sleep(0.5)  # let the garbled attempt fail
+            n.submit(_event(src_ip="10.0.0.2"))  # worker must still be alive
+            await n.stop(drain_timeout=5.0)
+            return n
+
+        n = asyncio.run(scenario())
+        assert n.failed_count == 1
+        assert n.sent_count == 1  # worker survived and delivered the next event
+        assert len(_GarbledReceiver.valid_bodies) == 1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_idle_shutdown_exits_fast() -> None:
+    """stop() with an empty queue must return well under the drain timeout
+    via the sentinel."""
+
+    async def scenario() -> float:
+        n = WebhookNotifier(url="http://127.0.0.1:9/hook")
+        n.start()
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        await n.stop(drain_timeout=5.0)
+        return loop.time() - started
+
+    elapsed = asyncio.run(scenario())
+    assert elapsed < 1.0, f"idle shutdown took {elapsed:.2f}s; sentinel not working"

@@ -4,6 +4,7 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime
+import logging
 import time
 from typing import Any
 
@@ -20,6 +21,8 @@ from backend.utils.model_loader import predict_batch
 from backend.utils.notifications import NotificationEvent, notifier
 
 router = APIRouter()
+
+logger = logging.getLogger("cyberwatch.feed")
 
 
 @dataclass(slots=True)
@@ -219,22 +222,27 @@ async def run_feed(app: Any) -> None:
         await manager.broadcast_events(payload_items, capture_mode=traffic_source.mode)
 
         # Notifications are opt-in; submit() is non-blocking and a no-op when
-        # disabled, so this never affects capture, inference or logging.
-        for item, entry in zip(payload_items, log_entries):
-            notifier.submit(
-                NotificationEvent(
-                    timestamp=str(item["timestamp"]),
-                    src_ip=str(entry.src_ip),
-                    dst_ip=str(entry.dst_ip),
-                    protocol=str(entry.protocol),
-                    classification=str(entry.classification),
-                    confidence=float(entry.confidence),
-                    rule_id=entry.rule_id,
-                    detection_source=(
-                        "behavior" if entry.rule_id else "model"
-                    ),
+        # disabled, so this never affects capture, inference or logging. The
+        # try/except keeps run_feed alive even if a future edit makes submit
+        # raise — notifications must never take down the feed.
+        try:
+            for item, entry in zip(payload_items, log_entries):
+                notifier.submit(
+                    NotificationEvent(
+                        timestamp=str(item["timestamp"]),
+                        src_ip=str(entry.src_ip),
+                        dst_ip=str(entry.dst_ip),
+                        protocol=str(entry.protocol),
+                        classification=str(entry.classification),
+                        confidence=float(entry.confidence),
+                        rule_id=entry.rule_id,
+                        detection_source=(
+                            "behavior" if entry.rule_id else "model"
+                        ),
+                    )
                 )
-            )
+        except Exception:
+            logger.exception("notification submit failed; feed continues")
 
 
 async def collect_prediction_batch(traffic_source: Any) -> list[dict[str, Any]]:
