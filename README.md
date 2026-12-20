@@ -174,6 +174,91 @@ DHCP bootstrap broadcasts on UDP ports 67/68 involving `0.0.0.0` or
 `255.255.255.255` are excluded before inference because they are normal infrastructure
 traffic and can otherwise produce low-confidence model false positives.
 
+## Notifications
+
+CyberWatch can push high-severity alerts to a webhook. This is **off by default**:
+nothing is sent unless `CYBERWATCH_WEBHOOK_URL` is set in the backend environment.
+
+### Configuration
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `CYBERWATCH_WEBHOOK_URL` | *(unset = disabled)* | HTTP(S) endpoint that receives `POST` requests with JSON bodies |
+| `CYBERWATCH_WEBHOOK_FORMAT` | `json` | `json` for the minimal generic payload, `discord` for a Discord-compatible embed message |
+| `CYBERWATCH_WEBHOOK_MIN_SEVERITY` | `high` | Minimum severity that triggers a notification (`high` or `medium`) |
+
+Keep webhook secrets in the environment only. Never commit a real webhook URL;
+Discord webhook URLs embed an auth token in their path.
+
+### Which alerts are sent
+
+Eligibility is determined by static severity metadata attached to each detection
+rule and model category (see `backend/utils/attack_map.py`). `high` severity covers
+known-exploit probes, brute force, DoS spikes, and C2 beaconing; scans and web
+probes are `medium`. `Normal`/`Benign` traffic has no severity and is never sent.
+The model's per-packet confidence score is deliberately **not** used for eligibility:
+confidence measures how sure the model is, severity measures how much the behavior
+matters. An alert with 1% confidence and `high` severity is still sent; a scan with
+99% confidence is not (at the default threshold).
+
+### Delivery semantics
+
+- Events flow through a bounded queue (64 slots). If the notifier falls behind,
+  the **oldest** pending events are dropped — capture, inference, logging and the
+  dashboard are never blocked or slowed by notification delivery.
+- Duplicate alerts (same rule/classification, source and destination within 5
+  minutes) are suppressed.
+- Deliveries are spaced at least 5 seconds apart; each request times out after
+  10 seconds; failed deliveries are retried at most once, and only for transport
+  errors or HTTP 5xx (a 4xx is a permanent failure).
+- After consecutive failed events, the notifier pauses for 60 seconds instead of
+  hammering a dead endpoint.
+- TLS certificates are verified with the default trust store. Redirects are
+  **not** followed (a redirect could relay the URL's embedded token elsewhere).
+- All log lines redact the webhook URL down to `scheme://host/[redacted]` —
+  tokens in the path or query never appear in logs. The payload contains only
+  metadata (IPs, classification, rule, ATT&CK technique); no packet payloads
+  or credentials are included.
+- On backend shutdown the worker drains pending events for at most 5 seconds,
+  then cancels.
+
+### Testing locally without external delivery
+
+Save this as `receiver.py` and run it:
+
+```python
+import json
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+class R(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        print(json.dumps(json.loads(body), indent=2))
+        self.send_response(200); self.end_headers()
+    def log_message(self, *a): pass
+
+HTTPServer(("127.0.0.1", 8099), R).serve_forever()
+```
+
+Then point the backend at it (PowerShell, before starting uvicorn):
+
+```powershell
+$env:CYBERWATCH_WEBHOOK_URL = "http://127.0.0.1:8099/hook"
+```
+
+Generate an eligible alert in your lab (e.g. a port scan against a monitored
+host is `medium` — a SYN-rate spike or brute force pattern is `high`), and the
+receiver prints the JSON payload. Only point `CYBERWATCH_WEBHOOK_URL` at a real
+external service (e.g. a Discord channel) after verifying the payload content,
+and only with explicit authorization.
+
+### Privacy implications
+
+Notification payloads contain source/destination IPs, protocol, classification,
+rule id and ATT&CK mapping. Sending these to an external service discloses
+information about your network's internal addressing and detected activity to
+that service's operator. For lab use, prefer a local receiver.
+
 ## API
 
 | Endpoint | Description |
