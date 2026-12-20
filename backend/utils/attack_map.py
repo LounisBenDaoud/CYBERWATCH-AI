@@ -15,6 +15,39 @@ class AttackTechnique:
     tactic: str
 
 
+# Static per-rule / per-category severity. This is analyst-assigned metadata
+# about the *detection rule*, deliberately independent of the model's per-packet
+# confidence score: confidence measures how sure the model is, severity measures
+# how much the behavior matters when it fires.
+SEVERITY_HIGH = "high"
+SEVERITY_MEDIUM = "medium"
+SEVERITY_NONE = ""
+
+RULE_SEVERITY: dict[str, str] = {
+    "known-exploit-probe": SEVERITY_HIGH,
+    "repeated-auth-connections": SEVERITY_HIGH,
+    "syn-rate-spike": SEVERITY_HIGH,
+    "packet-rate-spike": SEVERITY_HIGH,
+    "repeated-c2-beacon": SEVERITY_HIGH,
+    "unusual-port-beacon": SEVERITY_HIGH,
+    "suspicious-http-probes": SEVERITY_MEDIUM,
+    "vertical-port-scan": SEVERITY_MEDIUM,
+    "nikto-user-agent": SEVERITY_MEDIUM,
+    "http-probe-sweep": SEVERITY_MEDIUM,
+}
+
+MODEL_CATEGORY_SEVERITY: dict[str, str] = {
+    "Benign": SEVERITY_NONE,
+    "Normal": SEVERITY_NONE,
+    "DoS/DDoS": SEVERITY_HIGH,
+    "Exploit": SEVERITY_HIGH,
+    "Botnet": SEVERITY_HIGH,
+    "BruteForce": SEVERITY_HIGH,
+    "WebAttack": SEVERITY_MEDIUM,
+    "PortScan": SEVERITY_MEDIUM,
+}
+
+
 # Behavior rules emitted by LiveBehaviorDetector (backend/utils/behavior_detector.py).
 RULE_TECHNIQUES: dict[str, AttackTechnique] = {
     "vertical-port-scan": AttackTechnique(
@@ -93,3 +126,15 @@ def attack_payload(classification: str, rule_id: str | None) -> dict[str, str | 
         "attack_technique_name": technique.technique_name or None,
         "attack_tactic": technique.tactic or None,
     }
+
+
+def severity_for(classification: str, rule_id: str | None) -> str:
+    """Severity of a detection: behavior rules take precedence, mirroring
+    attack_payload(). Unknown rules/categories and benign traffic get no
+    severity, so they are never notification-eligible."""
+    severity = (
+        RULE_SEVERITY.get(rule_id, "")
+        if rule_id is not None
+        else MODEL_CATEGORY_SEVERITY.get(classification, "")
+    )
+    return severity or SEVERITY_NONE
